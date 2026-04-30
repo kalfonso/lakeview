@@ -26,14 +26,20 @@
   [r]
   (Math/round (* 100.0 (clamp01 r))))
 
+(defn- nonneg
+  "Coerce a metric to a non-negative number. Negative inputs leak into
+   ratios as negatives and read as wrong on the UI; treat them as zero."
+  [x]
+  (max 0 (or x 0)))
+
 (defn small-files-component
   "Score the small-file ratio.
 
    ratio = small_files / total_files. ratio 0 -> 100, ratio 1 -> 0."
   [{:keys [small-files total-files]}]
-  (let [total (or total-files 0)
-        small (or small-files 0)
-        ratio (if (zero? total) 0.0 (/ small (double total)))]
+  (let [total (nonneg total-files)
+        small (nonneg small-files)
+        ratio (if (zero? total) 0.0 (clamp01 (/ small (double total))))]
     {:score (pct (- 1.0 ratio))
      :ratio ratio
      :small-files small
@@ -42,12 +48,14 @@
 (defn delete-burden-component
   "Score the delete-file burden.
 
-   ratio = delete_files / max(data_files, 1). Score = 100 * (1 - min(1, ratio))."
+   ratio = delete_files / max(data_files, 1). Score = 100 * (1 - min(1, ratio)).
+   Output ratio is capped at 1.0 so the displayed value matches what the score
+   actually reflects."
   [{:keys [delete-files data-files]}]
-  (let [data    (or data-files 0)
-        deletes (or delete-files 0)
-        ratio   (if (zero? data) 0.0 (/ deletes (double data)))]
-    {:score (pct (- 1.0 (min 1.0 ratio)))
+  (let [data    (nonneg data-files)
+        deletes (nonneg delete-files)
+        ratio   (if (zero? data) 0.0 (min 1.0 (/ deletes (double data))))]
+    {:score (pct (- 1.0 ratio))
      :ratio ratio
      :delete-files deletes
      :data-files data}))
@@ -56,29 +64,44 @@
   "Score manifest bloat.
 
    The Iceberg rule of thumb is ~1000 data files per manifest. Below that the
-   metadata is over-fragmented. Linear ramp: 0 -> 0, target -> 100."
+   metadata is over-fragmented. Linear ramp: 0 -> 0, target -> 100.
+
+   manifest-count = 0 means the metadata view returned no rows -- either an
+   empty table or broken metadata. Either way, scoring 100 (perfect) was wrong;
+   we treat absent manifests as worst-case so the debt ranker surfaces the row
+   instead of hiding it behind a green tile."
   [{:keys [avg-files-per-manifest manifest-count]
     :or   {avg-files-per-manifest 0 manifest-count 0}}]
   (let [target  1000.0
-        ratio   (if (zero? manifest-count) 1.0 (/ avg-files-per-manifest target))]
+        avg     (nonneg avg-files-per-manifest)
+        mc      (nonneg manifest-count)
+        ratio   (if (zero? mc) 0.0 (/ avg target))]
     {:score (pct ratio)
-     :avg-files-per-manifest avg-files-per-manifest
-     :manifest-count manifest-count}))
+     :avg-files-per-manifest avg
+     :manifest-count mc}))
 
 (defn storage-bloat-component
   "Score time-travel storage bloat.
 
    multiplier = all_referenced_bytes / max(current_bytes, 1).
-   1.0x -> 100, 10x or more -> 0. Linear interpolation in between."
+   1.0x -> 100, 10x or more -> 0. Linear interpolation in between.
+
+   When current-bytes is zero but all-referenced-bytes is non-zero the table
+   carries history with no live data -- effectively infinite bloat. Treat
+   that as worst-case (score 0). Truly-empty (both zero) stays at 100."
   [{:keys [current-bytes all-referenced-bytes]}]
-  (let [cur     (or current-bytes 0)
-        all     (or all-referenced-bytes cur)
-        mult    (if (zero? cur) 1.0 (/ all (double cur)))
-        score-r (- 1.0 (/ (- (max 1.0 mult) 1.0) 9.0))]
-    {:score (pct score-r)
-     :multiplier mult
-     :current-bytes cur
-     :all-referenced-bytes all}))
+  (let [cur (nonneg current-bytes)
+        all (nonneg (or all-referenced-bytes cur))]
+    (if (zero? cur)
+      (if (zero? all)
+        {:score 100 :multiplier 1.0 :current-bytes 0 :all-referenced-bytes 0}
+        {:score 0   :multiplier ##Inf :current-bytes 0 :all-referenced-bytes all})
+      (let [mult    (/ all (double cur))
+            score-r (- 1.0 (/ (- (max 1.0 mult) 1.0) 9.0))]
+        {:score (pct score-r)
+         :multiplier mult
+         :current-bytes cur
+         :all-referenced-bytes all}))))
 
 (defn score-table
   "Compute an overall table-health score from a flat metrics map.
