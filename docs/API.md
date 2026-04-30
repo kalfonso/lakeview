@@ -22,7 +22,10 @@ non-breaking changes (new optional fields, new endpoints) ship under v1.
 - Request and response bodies are `application/json; charset=utf-8`.
 - Errors use `application/problem+json` per RFC 7807.
 - All timestamps are ISO-8601 in UTC, suffixed `Z`. Sub-second precision
-  to milliseconds.
+  to milliseconds. The single exception is fields named `*-ms`, which
+  carry milliseconds since the Unix epoch as integers (matches Iceberg's
+  snapshot `committed_at_ms` and avoids re-encoding loss when the source
+  is already epoch-millis).
 - All byte sizes are integers in bytes. The UI renders the unit; the API
   does not.
 - All key names are `kebab-case` to match the internal Clojure data model
@@ -98,8 +101,15 @@ Common error types:
 
 A table is identified by a tuple `{catalog, schema, table}`. URL-encoded
 form: `{catalog}/tables/{schema}.{table}`. Schema and table are case-
-sensitive and percent-encoded; catalogs containing dots or slashes are
-rejected at registration time.
+sensitive and percent-encoded. The literal `.` is the schema/table
+separator inside the path segment; a schema or table whose name contains
+a literal `.` (rare but legal in Iceberg) is rejected at the API layer
+with `validation-failed`. Use the explicit `?schema=&table=` form on
+endpoints that accept it for these tables.
+
+`{catalog-id}` is the customer-chosen ID supplied at registration and is
+constrained to `[A-Za-z0-9_-]+` so it is safe in path segments without
+percent-encoding. The catalog's display name is unconstrained.
 
 ## 2. Catalog and engine management (admin)
 
@@ -203,7 +213,11 @@ GET /api/v1/catalogs/{catalog-id}/namespaces
 GET /api/v1/catalogs/{catalog-id}/namespaces/{path}/tables
 ```
 
-`{path}` segments are joined with `/`. Returns table-refs:
+`{path}` is the dot-joined namespace identifier (e.g. `finance.raw`),
+percent-encoded as a single path segment. Iceberg permits `/` and `.`
+inside segment names; the dot-joined form keeps the URL unambiguous as
+long as raw segments are URL-encoded by the client. Servers MUST NOT
+split `{path}` on `/`. Returns table-refs:
 
 ```json
 {
@@ -245,9 +259,12 @@ metadata-pointer (per `lakeview.catalog/CatalogAdapter`):
 ## 4. Operational views (the five PRD views)
 
 All five view endpoints are read-only and idempotent. They serve the
-latest cached scan result by default (`Cache-Control` headers reflect the
-scan's `committed-at`); pass `?fresh=true` to force a synchronous scan
-(operator role required, may exceed normal request timeouts).
+latest cached scan result; `Cache-Control` headers reflect the scan's
+`committed-at`. To refresh, an operator triggers an async scan via
+§5.1 and re-reads the view once the scan reaches `succeeded`. There is
+no synchronous "force scan" query parameter in v1: scan latency on a
+large catalog can exceed any reasonable HTTP timeout, and a blocking
+flag would mask that cost from the caller.
 
 ### 4.1 Table health (PRD view 1)
 
@@ -279,17 +296,34 @@ Mirrors `lakeview.views/health-view`:
   },
   "health": {
     "score": 62,
+    "weights": {
+      "small-files": 0.4, "manifest-bloat": 0.2,
+      "delete-burden": 0.2, "storage-bloat": 0.2
+    },
     "components": {
-      "small-files":     {"weight": 0.4, "score": 35, "value": 0.65},
-      "manifest-bloat":  {"weight": 0.2, "score": 80, "value": 40.0},
-      "delete-burden":   {"weight": 0.2, "score": 70, "value": 0.0375},
-      "storage-bloat":   {"weight": 0.2, "score": 50, "value": 1.49}
+      "small-files":    {"score": 35, "ratio": 0.65,
+                         "small-files": 8120, "total-files": 12450},
+      "manifest-bloat": {"score": 80, "manifest-count": 311,
+                         "avg-files-per-manifest": 40.0},
+      "delete-burden":  {"score": 70, "ratio": 0.0375,
+                         "delete-files": 450, "data-files": 12000},
+      "storage-bloat":  {"score": 50, "multiplier": 1.49,
+                         "current-bytes": 410000000000,
+                         "all-referenced-bytes": 612000000000}
     }
   },
   "scan-id": "01HZX...",
   "committed-at": "2026-04-30T13:55:00Z"
 }
 ```
+
+`weights` is the global weighting vector applied to the component
+scores; it sums to 1.0 and is exposed for the UI to render the
+contribution bar. Each component map carries `:score` (0-100) plus the
+raw inputs used to derive it - the keys vary per axis because the
+debt is shaped differently (a count ratio for small-files, a count of
+manifests, a byte multiplier for storage-bloat). Treat the per-axis
+keys as a documented union, not a uniform shape.
 
 ### 4.2 Change timeline (PRD view 2)
 
@@ -316,18 +350,32 @@ GET /api/v1/catalogs/{catalog-id}/tables/{schema}.{table}/timeline?days=30
     }
   ],
   "summary": {
-    "per-day": [{"day": "2026-04-29", "appends": 22, "overwrites": 1, "files-delta": 220}],
+    "totals":     {"commits": 150, "files-added": 2300, "files-deleted": 80},
     "operations": {"append": 142, "overwrite": 3, "delete": 5},
     "engines":    {"spark": 130, "flink": 20},
-    "schema-transitions": [{"from": 2, "to": 3, "at": "2026-04-15T09:00:00Z"}]
+    "daily": [
+      {"day": "2026-04-29", "commits": 23, "files-added": 220,
+       "files-deleted": 5, "operations": {"append": 22, "overwrite": 1}}
+    ],
+    "transitions": [
+      {"from": 2, "to": 3, "snapshot-id": 12345,
+       "committed-at": "2026-04-15T09:00:00Z"}
+    ]
   }
 }
 ```
 
 Note: snapshot-row keys are snake_case, matching the engine's metadata
-view shape (`lakeview.sql.trino/snapshot-timeline-sql`). Summary keys are
-kebab-case. This split is intentional: raw rows preserve the engine's
-column names; analytics use the project's idiom.
+view shape (`lakeview.sql.trino/snapshot-timeline-sql`). Summary keys
+are kebab-case. This split is intentional: raw rows preserve the
+engine's column names; analytics use the project's idiom.
+
+Summary structure mirrors `lakeview.timeline/analyze`. `daily` buckets
+are UTC-day; rows whose `committed_at` is missing or unparseable are
+counted in `totals`/`operations`/`engines` but excluded from `daily`
+and `transitions` (they cannot be ordered). `transitions` keys are
+kebab-case; `committed-at` carries the ISO-8601 timestamp of the
+snapshot at which `schema_id` changed.
 
 ### 4.3 Storage cost (PRD view 3)
 
@@ -386,27 +434,61 @@ Mirrors `lakeview.views/debt-view`:
 ```json
 {
   "tables": [
-    {"table-ref": {...}, "score": 32, "weakest-axis": "small-files",
-     "components": {"small-files": {...}, "manifest-bloat": {...}}}
+    {"table-ref": {...}, "score": 32,
+     "components": {"small-files": {...}, "manifest-bloat": {...},
+                    "delete-burden": {...}, "storage-bloat": {...}}}
   ],
   "summary": {
-    "small-files":   {"label": "small-file accumulation", "total": 412.5, "tables": 18},
-    "delete-burden": {"label": "delete-file burden",      "total": 7.2,   "tables": 4},
-    "storage-bloat": {"label": "time-travel storage",     "total": 2.1,   "tables": 9},
-    "manifest-bloat":{"label": "manifest fragmentation",  "total": 91.0,  "tables": 12}
+    "small-files":   {"label": "small-file accumulation",
+                      "total": 145823, "tables": 18},
+    "delete-burden": {"label": "delete-file ratio",
+                      "total": 612, "tables": 4},
+    "storage-bloat": {"label": "snapshot/time-travel bloat",
+                      "total": 1740012345678, "tables": 9},
+    "manifest-bloat":{"label": "manifest fragmentation",
+                      "total": 91234, "tables": 12}
   },
   "by-axis": {
-    "small-files":   [{"table-ref": {...}, "magnitude": 0.81, "component": {...}}]
+    "small-files":   [{"table-ref": {...}, "magnitude": 8120,
+                       "component": {"score": 35, "ratio": 0.65,
+                                     "small-files": 8120,
+                                     "total-files": 12450}}]
   },
   "recommendations": [
     {"table-ref": {...}, "score": 32,
-     "actions": ["compact data files", "expire old snapshots"]}
+     "actions": [
+       {"axis": "small-files",
+        "label": "small-file accumulation",
+        "action": "Compact small data files (rewrite-data-files target-size 128MB).",
+        "score": 35}
+     ]}
   ]
 }
 ```
 
-`top` trims `:tables` for the UI; `:summary` and `:by-axis` are computed
-over the full set so totals stay accurate.
+`magnitude` is per-axis and NOT a [0,1] ratio: it is a raw debt
+quantum whose unit depends on the axis - a count for `small-files`
+(small-file count) and `delete-burden` (delete-file count), a byte
+delta for `storage-bloat` (`all-referenced-bytes - current-bytes`),
+and a manifest-count-weighted gap from the 1000-files-per-manifest
+target for `manifest-bloat`. Sort orders are comparable within an
+axis but not across axes.
+
+`recommendations[].actions` is a vector (length 0 or 1 in v1) of
+`{axis, label, action, score}` maps - the worst component for the
+table plus the canonical maintenance action that addresses it. Tables
+already at full health on every axis return an empty `actions` vector.
+
+`top` is a UI trimming knob for `:tables` only; `:summary` and
+`:by-axis` are computed over the full set so totals stay accurate.
+Per-axis `:by-axis` lists are themselves trimmed by the server's
+`top-n` (default 10, not exposed as a query param in v1).
+
+`summary.<axis>.total` is in the axis' native unit and is comparable
+to the magnitudes inside `by-axis.<axis>` for that same axis - sums
+of those magnitudes match per-axis totals. The unit changes per axis
+(see the `magnitude` note below); the UI is responsible for rendering
+"145,823 small files" vs "1.7 TB time-travel bloat".
 
 ## 5. Scans
 
