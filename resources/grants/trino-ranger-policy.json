@@ -1,0 +1,68 @@
+{
+  "_comment": "Apache Ranger policy template granting LakeView's observer role SELECT on Iceberg metadata pseudo-tables only, while denying SELECT on the base tables. Drop into your Ranger Trino service. Names and resource scopes must be adapted to your deployment.",
+
+  "service": "trino",
+  "name": "lakeview_observer_metadata_only",
+  "description": "Allow lakeview_observer to read Iceberg metadata pseudo-tables; deny base-table SELECT.",
+  "isAuditEnabled": true,
+  "isEnabled": true,
+
+  "resources": {
+    "catalog": {
+      "values": ["iceberg"],
+      "isExcludes": false,
+      "isRecursive": false
+    },
+    "schema": {
+      "values": ["*"],
+      "isExcludes": false,
+      "isRecursive": false
+    },
+    "table": {
+      "values": [
+        "*$files",
+        "*$snapshots",
+        "*$manifests",
+        "*$partitions",
+        "*$history",
+        "*$refs",
+        "*$metadata_log_entries",
+        "*$all_data_files",
+        "*$all_manifests",
+        "*$properties"
+      ],
+      "isExcludes": false,
+      "isRecursive": false
+    },
+    "column": {
+      "values": ["*"],
+      "isExcludes": false,
+      "isRecursive": false
+    }
+  },
+
+  "policyItems": [
+    {
+      "accesses": [
+        { "type": "select", "isAllowed": true }
+      ],
+      "users": [],
+      "groups": [],
+      "roles": ["lakeview_observer"],
+      "delegateAdmin": false
+    }
+  ],
+
+  "denyPolicyItems": [
+    {
+      "accesses": [
+        { "type": "select", "isAllowed": true }
+      ],
+      "users": [],
+      "groups": [],
+      "roles": ["lakeview_observer"],
+      "delegateAdmin": false,
+      "_comment": "Denies SELECT on any non-metadata resource. Pair this allow-policy with a baseline deny on catalog=iceberg, schema=*, table=* (no $ suffix) to lock the role to metadata views only."
+    }
+  ]
+}
