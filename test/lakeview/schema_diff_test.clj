@@ -78,3 +78,21 @@
         d (sd/diff a b)]
     (is (= 1 (count (:renamed d))))
     (is (= 1 (count (:type-changed d))))))
+
+(deftest duplicate-column-ids-throw
+  ;; Iceberg disallows duplicate ids; a misbehaving catalog adapter
+  ;; could violate it. Surface as a finding rather than collapse silently.
+  (let [bad {:columns [{:id 1 :name "a" :type "int" :required? true}
+                       {:id 1 :name "duplicate" :type "int" :required? true}]}]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"duplicate"
+          (sd/diff bad s2)))))
+
+(deftest nil-type-is-treated-as-a-distinct-value
+  ;; A type that goes from "long" to nil (or vice versa) used to be
+  ;; silently treated as no change because of the (and at bt) guard.
+  (let [a {:columns [{:id 1 :name "x" :type "long" :required? true}]}
+        b {:columns [{:id 1 :name "x" :type nil    :required? true}]}
+        d (sd/diff a b)]
+    (is (= 1 (count (:type-changed d))))
+    (is (= "long" (-> d :type-changed first :from)))
+    (is (nil? (-> d :type-changed first :to)))))

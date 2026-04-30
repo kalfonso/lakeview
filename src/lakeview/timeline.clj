@@ -104,13 +104,17 @@
    transitions oldest-first.
 
    Returns a vector of {:from :to :snapshot-id :committed-at}. Rows
-   without a `:schema_id` are skipped."
+   without a `:schema_id` or without a parseable `:committed_at` are
+   dropped from the candidate set -- they cannot be ordered against
+   timestamped rows and the previous Long/MAX_VALUE sentinel produced
+   phantom transitions when paired with the last real row."
   [rows]
   (let [ordered (->> rows
-                     (filter :schema_id)
-                     (sort-by (fn [r]
-                                (or (some-> (:committed_at r) to-instant .toEpochMilli)
-                                    Long/MAX_VALUE))))]
+                     (keep (fn [r]
+                             (when-let [inst (and (:schema_id r)
+                                                  (to-instant (:committed_at r)))]
+                               (assoc r ::ts (.toEpochMilli ^java.time.Instant inst)))))
+                     (sort-by ::ts))]
     (->> ordered
          (partition 2 1)
          (keep (fn [[a b]]

@@ -69,6 +69,14 @@
   (let [stable (mapv #(assoc % :schema_id 7) rows)]
     (is (= [] (tl/schema-transitions stable)))))
 
+(deftest schema-transitions-skips-rows-without-committed-at
+  ;; Run 14 finding: a row with :schema_id but no :committed_at used to
+  ;; sort to the end via Long/MAX_VALUE, then partition with the previous
+  ;; row produced a phantom backwards transition.
+  (let [rs [{:snapshot_id 1 :schema_id 1}
+            {:snapshot_id 2 :committed_at "2026-04-29T07:15:00Z" :schema_id 2}]]
+    (is (= [] (tl/schema-transitions rs)))))
+
 (deftest analyze-bundles-every-summary
   (let [a (tl/analyze rows)]
     (is (= #{:totals :operations :engines :daily :transitions}
