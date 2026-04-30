@@ -1,7 +1,8 @@
 -- TimescaleDB does not provide a clean "demote hypertable to regular table"
--- operation. Reverting this migration drops and recreates the table,
--- discarding metric history. That is an explicit choice: keeping a
--- partial-state hypertable around is worse than a clean rebuild.
+-- operation. This down migration only removes the retention policy; the
+-- hypertable structure remains until migration 003's down drops the
+-- metrics table entirely. Rolling back past 005 (but not 003) leaves a
+-- hypertable without a retention policy - acceptable transient state.
 
 DO $$
 BEGIN

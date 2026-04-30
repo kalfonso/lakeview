@@ -15,7 +15,7 @@ CREATE TABLE scan_runs (
     status              TEXT        NOT NULL DEFAULT 'pending',
     started_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at         TIMESTAMPTZ,
-    duration_ms         INTEGER,
+    duration_ms         BIGINT,
     error               JSONB,
     rows_scanned        BIGINT,
     bytes_scanned       BIGINT,
@@ -70,8 +70,11 @@ COMMENT ON COLUMN metrics.metric_name IS
     '"health.score", "debt.small-files". Treat the dot-namespaced form ' ||
     'as the canonical convention.';
 COMMENT ON COLUMN metrics.labels IS
-    'Optional dimensional labels (partition, file-format, content-type) ' ||
-    'allowing multiple rows per metric_name without inventing new names.';
+    'Descriptive context for the metric value (partition, file-format, ' ||
+    'content-type). The PK (table_id, metric_name, observed_at) means at ' ||
+    'most one row per metric per timestamp - encode dimensional cardinality ' ||
+    'into metric_name (e.g. "partition.bytes.dt=2026-04-30") rather than ' ||
+    'relying on labels to differentiate rows.';
 
 CREATE INDEX metrics_metric_observed_idx
     ON metrics (metric_name, observed_at DESC);
