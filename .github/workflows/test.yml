@@ -1,0 +1,68 @@
+name: test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect Clojure project
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          has_deps=false
+          has_tests=false
+          has_migrations_lint=false
+          if [ -f deps.edn ]; then has_deps=true; fi
+          if [ -d test ]; then has_tests=true; fi
+          if [ -f bin/migrations-lint.sh ]; then has_migrations_lint=true; fi
+          {
+            echo "has_deps=$has_deps"
+            echo "has_tests=$has_tests"
+            echo "has_migrations_lint=$has_migrations_lint"
+          } >> "$GITHUB_OUTPUT"
+          echo "deps=$has_deps tests=$has_tests migrations=$has_migrations_lint"
+
+      - name: Set up Java
+        if: steps.detect.outputs.has_deps == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Clojure CLI
+        if: steps.detect.outputs.has_deps == 'true'
+        uses: DeLaGuardo/setup-clojure@13.0
+        with:
+          cli: latest
+
+      - name: Cache Maven and gitlibs
+        if: steps.detect.outputs.has_deps == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+            ~/.deps.clj
+          key: ${{ runner.os }}-clj-${{ hashFiles('deps.edn') }}
+          restore-keys: |
+            ${{ runner.os }}-clj-
+
+      - name: Run tests
+        if: steps.detect.outputs.has_deps == 'true' && steps.detect.outputs.has_tests == 'true'
+        run: clojure -X:test
+
+      - name: Migration lint
+        if: steps.detect.outputs.has_migrations_lint == 'true'
+        run: bash bin/migrations-lint.sh
+
+      - name: No-op note
+        if: steps.detect.outputs.has_deps != 'true'
+        run: echo "No deps.edn found; skipping Clojure test job (likely a docs-only branch)."
