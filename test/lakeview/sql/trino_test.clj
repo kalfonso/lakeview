@@ -9,7 +9,7 @@
 (deftest qualifies-metadata-views
   (testing "table-health-sql emits a fully qualified $files reference"
     (let [sql (t/table-health-sql tref)]
-      (is (str/includes? sql "iceberg.analytics.\"events$files\""))
+      (is (str/includes? sql "\"iceberg\".\"analytics\".\"events$files\""))
       (is (str/includes? sql "WHERE content = 0")
           "scopes to data files, not delete files")))
   (testing "snapshot-timeline-sql injects the day window"
@@ -20,6 +20,24 @@
     (is (str/includes? (t/manifest-health-sql tref) "events$manifests")))
   (testing "all-referenced-bytes-sql targets $all_data_files"
     (is (str/includes? (t/all-referenced-bytes-sql tref) "events$all_data_files"))))
+
+(deftest quotes-and-escapes-identifiers
+  (testing "all three identifier parts are quoted"
+    (let [sql (t/table-health-sql tref)]
+      (is (str/includes? sql "\"iceberg\"") "catalog is quoted")
+      (is (str/includes? sql "\"analytics\"") "schema is quoted")))
+  (testing "embedded double-quote in a table name is escaped, not passed through"
+    (let [evil {:catalog "c" :schema "s" :table "t\"; DROP TABLE x; --"}
+          sql  (t/table-health-sql evil)]
+      (is (not (str/includes? sql "\"t\"; DROP"))
+          "the unescaped attack pattern (single quote then DDL) must not appear")
+      (is (str/includes? sql "\"t\"\"; DROP TABLE x; --$files\"")
+          "embedded quote is doubled per Trino/Athena/Snowflake convention -- whole payload sits inside one quoted identifier")))
+  (testing "double-quote in catalog or schema is also escaped"
+    (let [tricky {:catalog "ca\"t" :schema "sch\"" :table "tbl"}
+          sql    (t/manifest-health-sql tricky)]
+      (is (str/includes? sql "\"ca\"\"t\""))
+      (is (str/includes? sql "\"sch\"\"\".")))))
 
 (deftest small-file-threshold-is-32-MiB
   (is (= 33554432 t/small-file-threshold-bytes))

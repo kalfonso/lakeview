@@ -13,15 +13,28 @@
    DESIGN.md health-score definition."
   33554432)
 
+(defn- escape-ident
+  "Escape an identifier string for inclusion inside a Trino quoted identifier.
+   Per SQL standard and Trino docs, an embedded double-quote is doubled.
+   Same convention works for Athena, Spark and Snowflake."
+  ^String [^String s]
+  (.replace s "\"" "\"\""))
+
 (defn- qualify
   "Render a fully qualified Iceberg table reference for a metadata view.
 
-   `view` is a metadata view name without the leading `$`."
+   `view` is a metadata view name without the leading `$`. All three
+   identifier parts are quoted and embedded double-quotes are escaped to
+   block SQL identifier injection via catalog/schema/table values."
   [{:keys [catalog schema table]} view]
   (when (some nil? [catalog schema table])
     (throw (ex-info "catalog, schema, table are required"
                     {:catalog catalog :schema schema :table table})))
-  (format "%s.%s.\"%s$%s\"" catalog schema table view))
+  (format "\"%s\".\"%s\".\"%s$%s\""
+          (escape-ident catalog)
+          (escape-ident schema)
+          (escape-ident table)
+          (escape-ident view)))
 
 (defn table-health-sql
   "Aggregate file-level health stats for the current snapshot of a table.
