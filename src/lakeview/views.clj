@@ -16,6 +16,7 @@
   (:require [lakeview.engine :as engine]
             [lakeview.health :as health]
             [lakeview.catalog :as catalog]
+            [lakeview.timeline :as timeline]
             [lakeview.sql.trino :as trino]))
 
 (defn- one-row
@@ -74,11 +75,16 @@
 (defn timeline-view
   "PRD view 2: change timeline.
 
-   Snapshot history for the last `days` days, newest first."
+   Snapshot history for the last `days` days plus derived analytics:
+   per-day churn, operation/engine mix, and schema-id transitions.
+   Raw rows are returned newest-first under :snapshots so the UI can
+   render either the timeline or the summary panels."
   [eng table-ref days]
-  {:table-ref table-ref
-   :days      days
-   :snapshots (engine/execute-sql eng (trino/snapshot-timeline-sql table-ref days))})
+  (let [rows (engine/execute-sql eng (trino/snapshot-timeline-sql table-ref days))]
+    {:table-ref table-ref
+     :days      days
+     :snapshots rows
+     :summary   (timeline/analyze rows)}))
 
 (defn storage-view
   "PRD view 3: storage cost inventory.

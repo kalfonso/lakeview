@@ -59,7 +59,29 @@
                   [{:snapshot_id 9 :operation "append"}]]])
         result (views/timeline-view eng tref 14)]
     (is (= 14 (:days result)))
-    (is (= [{:snapshot_id 9 :operation "append"}] (:snapshots result)))))
+    (is (= [{:snapshot_id 9 :operation "append"}] (:snapshots result)))
+    (is (contains? result :summary))
+    (is (= 1 (-> result :summary :totals :commits)))))
+
+(deftest timeline-view-summary-aggregates-snapshot-rows
+  (let [eng (td/scripted-engine
+             [["events$snapshots"
+               [{:snapshot_id 1 :committed_at "2026-04-29T00:00:00Z"
+                 :operation "append" :files_added 3 :files_deleted 0
+                 :engine "spark" :schema_id 1}
+                {:snapshot_id 2 :committed_at "2026-04-30T00:00:00Z"
+                 :operation "overwrite" :files_added 1 :files_deleted 1
+                 :engine "trino" :schema_id 2}]]])
+        result (views/timeline-view eng tref 7)
+        summary (:summary result)]
+    (is (= 2 (-> summary :totals :commits)))
+    (is (= 4 (-> summary :totals :files-added)))
+    (is (= 1 (-> summary :totals :files-deleted)))
+    (is (= 2 (count (:daily summary))))
+    (is (= 1 (count (:transitions summary))))
+    (is (= {:from 1 :to 2 :snapshot-id 2
+            :committed-at "2026-04-30T00:00:00Z"}
+           (first (:transitions summary))))))
 
 (deftest storage-view-derives-bloat-multiplier
   (let [eng    (td/scripted-engine
