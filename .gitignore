@@ -1,2 +1,6 @@
 .idea/
 .hermit/
+.cpcache/
+target/
+.clj-kondo/
+.lsp/
