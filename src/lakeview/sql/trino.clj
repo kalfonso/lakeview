@@ -100,6 +100,19 @@
    "    AS avg_files_per_manifest\n"
    "FROM " (qualify table-ref "manifests")))
 
+(defn delete-file-count-sql
+  "Counts of data files vs delete files for the current snapshot.
+
+   `$files` exposes a `content` column: 0 = data, 1 = position deletes,
+   2 = equality deletes. The health scorer needs both totals to compute
+   the delete-burden component."
+  [table-ref]
+  (str
+   "SELECT\n"
+   "  SUM(CASE WHEN content = 0 THEN 1 ELSE 0 END) AS data_files,\n"
+   "  SUM(CASE WHEN content > 0 THEN 1 ELSE 0 END) AS delete_files\n"
+   "FROM " (qualify table-ref "files")))
+
 (defn distinct-schema-ids-sql
   "Schema IDs observed across the snapshot history (oldest first).
 
