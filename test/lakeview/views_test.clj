@@ -135,11 +135,22 @@
                [{:total_files 100 :small_files 0 :total_bytes 1
                  :small_file_bytes 0 :partition_count 1
                  :avg_file_size 1 :p50_file_size 1}]]])
-        ranked (views/debt-view eng [tref tref2])]
+        result (views/debt-view eng [tref tref2])
+        ranked (:tables result)]
     (is (= 2 (count ranked)))
     (is (= tref (:table-ref (first ranked)))
         "events should rank first (worst health)")
-    (is (<= (:score (first ranked)) (:score (second ranked))))))
+    (is (<= (:score (first ranked)) (:score (second ranked))))
+    (testing "view exposes cross-table analytics"
+      (is (contains? result :summary))
+      (is (contains? result :by-axis))
+      (is (contains? result :recommendations))
+      (is (= tref
+             (-> result :by-axis :small-files first :table-ref))
+          "events tops the small-files debt axis")
+      (is (= 90 (-> result :by-axis :small-files first :magnitude))
+          "magnitude reflects the small-file count")
+      (is (= 2 (count (:recommendations result)))))))
 
 (deftest schema-view-merges-engine-and-catalog-info
   (let [eng (td/scripted-engine
