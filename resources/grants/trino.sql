@@ -16,10 +16,11 @@
 CREATE ROLE lakeview_observer;
 
 -- 2. Allow the role to see the catalog and schemas it will scan.
-GRANT SELECT ON SCHEMA "iceberg"."*" TO ROLE lakeview_observer;
--- Trino syntax for schema-wide select varies by version; on older
--- versions iterate per schema:
---   GRANT SELECT ON SCHEMA "iceberg"."analytics" TO ROLE lakeview_observer;
+-- Trino has no DCL form for "all schemas in catalog"; iterate per schema:
+GRANT SELECT ON SCHEMA "iceberg"."analytics" TO ROLE lakeview_observer;
+-- Repeat for every schema LakeView observes. (`SELECT ON SCHEMA` here is
+-- Trino's catalog/schema-level visibility primitive; it does NOT grant
+-- table-level SELECT - that's the next statement.)
 
 -- 3. Grant SELECT on every table the role should observe.
 -- WIDENS: this also exposes row-level data through SELECT *. Use

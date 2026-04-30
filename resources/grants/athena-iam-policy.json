@@ -2,7 +2,7 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "AthenaQueryExecution",
+      "Sid": "AthenaWorkGroupActions",
       "Effect": "Allow",
       "Action": [
         "athena:StartQueryExecution",
@@ -10,8 +10,16 @@
         "athena:GetQueryResults",
         "athena:GetQueryResultsStream",
         "athena:StopQueryExecution",
-        "athena:GetWorkGroup",
-        "athena:ListDataCatalogs",
+        "athena:GetWorkGroup"
+      ],
+      "Resource": [
+        "arn:aws:athena:REGION:ACCOUNT_ID:workgroup/lakeview"
+      ]
+    },
+    {
+      "Sid": "AthenaDataCatalogActions",
+      "Effect": "Allow",
+      "Action": [
         "athena:ListDatabases",
         "athena:ListTableMetadata",
         "athena:GetDatabase",
@@ -19,9 +27,16 @@
         "athena:GetTableMetadata"
       ],
       "Resource": [
-        "arn:aws:athena:REGION:ACCOUNT_ID:workgroup/lakeview",
         "arn:aws:athena:REGION:ACCOUNT_ID:datacatalog/AwsDataCatalog"
       ]
+    },
+    {
+      "Sid": "AthenaListDataCatalogs",
+      "Effect": "Allow",
+      "Action": [
+        "athena:ListDataCatalogs"
+      ],
+      "Resource": "*"
     },
     {
       "Sid": "GlueCatalogReadOnly",
