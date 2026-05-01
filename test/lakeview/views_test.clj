@@ -1,0 +1,156 @@
+(ns lakeview.views-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [lakeview.views :as views]
+            [lakeview.test-doubles :as td]))
+
+(def ^:private tref
+  {:catalog "iceberg" :schema "analytics" :table "events"})
+
+(def ^:private tref2
+  {:catalog "iceberg" :schema "analytics" :table "orders"})
+
+(defn- healthy-engine [_tref-ish]
+  ;; Needles are tried in order; more-specific ones first.
+  (td/scripted-engine
+   :trino
+   [["events$snapshots"
+     [{:snapshot_id 1 :parent_id nil :committed_at "2026-04-30"
+       :operation "append" :files_added 10 :files_deleted 0
+       :total_bytes_after 100000000000 :engine "spark"}]]
+    ["events$all_data_files"
+     [{:all_referenced_bytes 120000000000 :snapshot_count 5}]]
+    ["events$manifests"
+     [{:manifest_count 4 :total_manifest_bytes 800000
+       :avg_files_per_manifest 250.0}]]
+    ["AS data_files"
+     [{:data_files 1000 :delete_files 5}]]
+    ["AS current_bytes"
+     [{:current_bytes 100000000000}]]
+    ["events$files\""
+     [{:total_files 1000 :total_bytes 100000000000 :avg_file_size 100000000
+       :p50_file_size 100000000 :small_files 50 :small_file_bytes 1000000
+       :partition_count 30}]]]))
+
+(deftest health-view-merges-metrics-and-scores
+  (let [eng    (healthy-engine tref)
+        result (views/health-view eng tref)]
+    (is (= tref (:table-ref result)))
+    (is (= 1000 (-> result :metrics :total-files)))
+    (is (= 50   (-> result :metrics :small-files)))
+    (is (= 1000 (-> result :metrics :data-files)))
+    (is (= 5    (-> result :metrics :delete-files)))
+    (is (= 250.0 (-> result :metrics :avg-files-per-manifest)))
+    (is (integer? (-> result :health :score)))
+    (is (>= (-> result :health :score) 80)
+        "this fixture should score in the healthy range")
+    (is (contains? (:components (:health result)) :small-files))
+    (is (contains? (:components (:health result)) :delete-burden))))
+
+(deftest health-view-defaults-on-empty-rows
+  (let [eng    (td/scripted-engine [])
+        result (views/health-view eng tref)]
+    (is (= 0 (-> result :metrics :total-files)))
+    (is (= 0 (-> result :metrics :data-files)))
+    (is (integer? (-> result :health :score)))))
+
+(deftest timeline-view-passes-day-window-through
+  (let [eng    (td/scripted-engine
+                [["events$snapshots"
+                  [{:snapshot_id 9 :operation "append"}]]])
+        result (views/timeline-view eng tref 14)]
+    (is (= 14 (:days result)))
+    (is (= [{:snapshot_id 9 :operation "append"}] (:snapshots result)))
+    (is (contains? result :summary))
+    (is (= 1 (-> result :summary :totals :commits)))))
+
+(deftest timeline-view-summary-aggregates-snapshot-rows
+  (let [eng (td/scripted-engine
+             [["events$snapshots"
+               [{:snapshot_id 1 :committed_at "2026-04-29T00:00:00Z"
+                 :operation "append" :files_added 3 :files_deleted 0
+                 :engine "spark" :schema_id 1}
+                {:snapshot_id 2 :committed_at "2026-04-30T00:00:00Z"
+                 :operation "overwrite" :files_added 1 :files_deleted 1
+                 :engine "trino" :schema_id 2}]]])
+        result (views/timeline-view eng tref 7)
+        summary (:summary result)]
+    (is (= 2 (-> summary :totals :commits)))
+    (is (= 4 (-> summary :totals :files-added)))
+    (is (= 1 (-> summary :totals :files-deleted)))
+    (is (= 2 (count (:daily summary))))
+    (is (= 1 (count (:transitions summary))))
+    (is (= {:from 1 :to 2 :snapshot-id 2
+            :committed-at "2026-04-30T00:00:00Z"}
+           (first (:transitions summary))))))
+
+(deftest storage-view-derives-bloat-multiplier
+  (let [eng    (td/scripted-engine
+                [["events$all_data_files"
+                  [{:all_referenced_bytes 300 :snapshot_count 4}]]
+                 ["AS current_bytes"
+                  [{:current_bytes 100}]]
+                 ["GROUP BY partition"
+                  [{:partition "d=2026-04-30" :partition_bytes 60
+                    :partition_records 10 :partition_files 3}]]])
+        result (views/storage-view eng tref 50)]
+    (is (= 100 (:current-bytes result)))
+    (is (= 300 (:all-referenced-bytes result)))
+    (is (= 200 (:time-travel-bytes result)))
+    (is (= 3.0 (:bloat-multiplier result)))
+    (is (= 1 (count (:partitions result))))))
+
+(deftest storage-view-handles-empty-table
+  (let [eng    (td/scripted-engine [])
+        result (views/storage-view eng tref 50)]
+    (is (= 0 (:current-bytes result)))
+    (is (= 0 (:all-referenced-bytes result)))
+    (is (= 1.0 (:bloat-multiplier result)))
+    (is (= 0 (:time-travel-bytes result)))))
+
+(deftest debt-view-orders-by-lowest-score
+  (let [eng (td/scripted-engine
+             :trino
+             ;; All-tables shared needles first (more specific), then per-table.
+             [["events$manifests"
+               [{:manifest_count 1 :total_manifest_bytes 1
+                 :avg_files_per_manifest 100.0}]]
+              ["orders$manifests"
+               [{:manifest_count 1 :total_manifest_bytes 1
+                 :avg_files_per_manifest 1000.0}]]
+              ["events$all_data_files"
+               [{:all_referenced_bytes 1 :snapshot_count 1}]]
+              ["orders$all_data_files"
+               [{:all_referenced_bytes 1 :snapshot_count 1}]]
+              ["AS data_files"
+               [{:data_files 100 :delete_files 0}]]
+              ["AS current_bytes"
+               [{:current_bytes 1}]]
+              ;; events: small file rate 90% -> low score
+              ["events$files\""
+               [{:total_files 100 :small_files 90 :total_bytes 1
+                 :small_file_bytes 1 :partition_count 1
+                 :avg_file_size 1 :p50_file_size 1}]]
+              ;; orders: small file rate 0% -> high score
+              ["orders$files\""
+               [{:total_files 100 :small_files 0 :total_bytes 1
+                 :small_file_bytes 0 :partition_count 1
+                 :avg_file_size 1 :p50_file_size 1}]]])
+        ranked (views/debt-view eng [tref tref2])]
+    (is (= 2 (count ranked)))
+    (is (= tref (:table-ref (first ranked)))
+        "events should rank first (worst health)")
+    (is (<= (:score (first ranked)) (:score (second ranked))))))
+
+(deftest schema-view-merges-engine-and-catalog-info
+  (let [eng (td/scripted-engine
+             [["events$snapshots"
+               [{:schema_id 1} {:schema_id 2} {:schema_id 3}]]])
+        cat (td/static-catalog
+             {:snapshot-by-ref {tref {:snapshot-id 99 :schema-id 3}}
+              :metadata-by-ref {tref {:metadata-location "s3://b/v9.json"
+                                       :format-version    2
+                                       :schema-id         3}}})
+        result (views/schema-view cat eng tref)]
+    (is (= [1 2 3] (:schema-ids result)))
+    (is (= 3 (:current-schema-id result)))
+    (is (= "s3://b/v9.json" (-> result :metadata-pointer :metadata-location)))))
