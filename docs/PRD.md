@@ -7,7 +7,7 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 ### In scope (v1)
 
 - Catalog discovery and registration: REST (Glue, Polaris, Nessie, generic), AWS Glue, Unity Catalog (Databricks-hosted and OSS).  
-- Query engine connectors: DuckDB, Trino, Athena, Snowflake, Databricks SQL, Apache Spark.  
+- Query engine connectors: Trino, Athena, Snowflake, Databricks SQL, Apache Spark. DuckDB deferred (no Iceberg metadata views; see `docs/connector-duckdb-review.md`).  
 - Five operational views (see §6.3).  
 - Streaming correlation: when Kpow and Flex are present in the same network, enrich Iceberg table views with upstream Kafka topic and Flink job context.  
 - REST API matching Kpow conventions.  
