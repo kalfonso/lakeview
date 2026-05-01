@@ -1,0 +1,32 @@
+{
+  "name": "iceberg-sink-orders",
+  "config": {
+    "connector.class": "org.apache.iceberg.connect.IcebergSinkConnector",
+    "tasks.max": "1",
+    "topics": "orders",
+    "iceberg.tables": "demo.orders",
+    "iceberg.catalog.type": "rest",
+    "iceberg.catalog.uri": "http://iceberg-rest:8181",
+    "iceberg.catalog.warehouse": "s3://warehouse/",
+    "iceberg.catalog.s3.endpoint": "http://ministack:4566",
+    "iceberg.catalog.s3.path-style-access": "true",
+    "iceberg.catalog.s3.access-key-id": "test",
+    "iceberg.catalog.s3.secret-access-key": "test",
+    "iceberg.catalog.s3.region": "us-east-1",
+    "iceberg.catalog.client.region": "us-east-1",
+    "iceberg.catalog.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    "iceberg.control.topic": "_iceberg-control-orders",
+    "iceberg.control.commit.interval-ms": "10000",
+    "iceberg.tables.auto-create-enabled": "true",
+    "iceberg.tables.evolve-schema-enabled": "true",
+    "value.converter": "com.openlakehouse.kafka.connect.converters.IcebergConverter",
+    "value.converter.schema.registry.url": "http://schema-registry:8081",
+    "transforms": "addKafkaMetadata,addArchivalMetadata",
+    "transforms.addKafkaMetadata.type": "org.apache.iceberg.connect.transforms.KafkaMetadataTransform",
+    "transforms.addKafkaMetadata.field_name": "kafka_metadata",
+    "transforms.addKafkaMetadata.nested": "true",
+    "transforms.addArchivalMetadata.type": "com.openlakehouse.kafka.connect.transforms.ArchivalMetadataTransform",
+    "transforms.addArchivalMetadata.field_name": "archival_metadata",
+    "transforms.addArchivalMetadata.timestamp_field": "received_at"
+  }
+}
