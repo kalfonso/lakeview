@@ -160,7 +160,7 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 
 ### Phased roadmap
 
-**v1 (months 0–3): query-engine polling.** REST/Glue/Snowflake/Unity catalog discovery.
+**v1 (months 0–3): query-engine polling.** Trino reference dialect with Athena, Snowflake, and Apache Spark adapters. REST/Glue/Snowflake/Unity catalog discovery. Databricks SQL deferred to v2 (lands alongside direct-metadata-read mode and Unity Catalog acceptance coverage); DuckDB deferred pending metadata-view exposure (see `docs/connector-duckdb-review.md`).
 
 **v2 (months 3-6): MetricsReporter integration.** Ship reporter SDK, ingest endpoint, event-sourced enrichment of polling-derived state. Real-time activity layer atop the polling baseline. Strict-mode deployment option for customers that use ingestion approaches that support **MetricsReporter** and have stricter security requirements.
 
@@ -195,9 +195,33 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 
 The reference dialect is Trino. Translate per-engine adapters.
 
-**Table health (per table):**
+**Table health -- data files (per table):**
 
-| SELECT  COUNT(\*) AS total\_files,  SUM(file\_size\_in\_bytes) AS total\_bytes,  AVG(file\_size\_in\_bytes) AS avg\_file\_size,  APPROX\_PERCENTILE(file\_size\_in\_bytes, 0.5) AS p50\_file\_size,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN 1 ELSE 0 END) AS small\_files,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN file\_size\_in\_bytes ELSE 0 END) AS small\_file\_bytes,  COUNT(DISTINCT partition) AS partition\_countFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \= 0; |
+Covers the small-file, total-size, and partition-count axes of the
+health score. Restricted to `content = 0` (data files); delete files
+are queried separately below to feed the delete-burden component.
+
+| SELECT  COUNT(\*) AS total\_files,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS total\_bytes,  COALESCE(AVG(file\_size\_in\_bytes), 0) AS avg\_file\_size,  COALESCE(APPROX\_PERCENTILE(file\_size\_in\_bytes, 0.5), 0) AS p50\_file\_size,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN 1 ELSE 0 END) AS small\_files,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN file\_size\_in\_bytes ELSE 0 END) AS small\_file\_bytes,  COUNT(DISTINCT partition) AS partition\_countFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \= 0; |
+| :---- |
+
+**Delete file burden (per table):**
+
+PRD view 1 names "delete file burden" as a health-score component.
+Iceberg `$files.content` is an enum: `0` = data file, `1` = positional
+delete file, `2` = equality delete file. Delete files are an Iceberg
+v2 spec feature; v1 tables return zero rows from the query below.
+Engines without v2 support (rare in v1's connector list) raise on
+`content > 0`; the adapter coerces the result to zero in that case
+rather than failing the scan.
+
+The delete-burden component of the health score binds to
+`delete_files / GREATEST(data_files, 1)`; `data_files` is taken from the
+table-health query above. Score = 100 when the ratio is 0, 0 when the
+ratio is >= 1, linear in between (see `lakeview.health/delete-burden-component`).
+Bytes and record counts are surfaced in the UI tooltip but do not enter the
+score.
+
+| SELECT  COUNT(\*) AS delete\_files,  COALESCE(SUM(record\_count), 0) AS delete\_records,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS delete\_bytes,  SUM(CASE WHEN content \= 1 THEN 1 ELSE 0 END) AS positional\_delete\_files,  SUM(CASE WHEN content \= 2 THEN 1 ELSE 0 END) AS equality\_delete\_filesFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \> 0; |
 | :---- |
 
 **Snapshot timeline:**
@@ -244,7 +268,10 @@ Then resolve schema details via `loadTable` for full diff.
 
 **Engine coverage note.** The reference SQL above runs as-written on
 engines that expose Spark-style metadata namespaces (Trino, Athena, Spark,
-Snowflake INFORMATION\_SCHEMA, Databricks SQL). DuckDB does not currently
+Snowflake INFORMATION\_SCHEMA, Databricks SQL). v1 ships adapters for
+Trino (reference dialect), Athena, Snowflake, and Spark only; Databricks
+SQL is deferred to v2 to land alongside direct-metadata-read mode and
+proper Unity Catalog acceptance coverage. DuckDB does not currently
 expose `<table>$<view>` metadata views; its iceberg extension surfaces
 only `iceberg_metadata()` and `iceberg_snapshots()` table-valued
 functions, neither of which projects `file_size_in_bytes`, the partition
@@ -256,12 +283,15 @@ for the gap analysis.
 
 Per-engine reference grants documented in onboarding docs. Pattern: customer creates a dedicated database role/user, grants `SELECT` on metadata views only, denies `SELECT` on base tables. Where engines do not natively support this distinction at the metadata-view level, customers either grant base-table SELECT (broader access) or use direct-metadata-read mode in v3.
 
-Reference grant patterns to document:
+Reference grant patterns to document (v1 connectors):
 
 * Trino with Ranger/OPA: policy excluding base-table SELECT, allowing metadata-table SELECT.  
 * Snowflake: grants on `INFORMATION_SCHEMA.ICEBERG_*` views, deny on base tables.  
-* Databricks SQL: USE CATALOG/SCHEMA \+ BROWSE, no SELECT on tables.  
 * Apache Spark / Athena: catalog-level grants per Glue/Unity model.
+
+Databricks SQL (USE CATALOG/SCHEMA \+ BROWSE, no SELECT on tables) is the
+cleanest native metadata-vs-data DCL split in the ecosystem; the grant
+pattern is documented when the v2 Databricks SQL connector lands.
 
 ### Internal RBAC
 
@@ -316,8 +346,8 @@ These benefit the v2 reporter integration and improve the ecosystem.
 ## Open questions
 
 - Naming. "**LakeView**" is a placeholder. FactorHouse naming should be consistent with the Kpow/Flex pattern. Options: short noun, possibly geological/lake-themed, four characters preferred.  
-- Apache Spark vs Trino-first vs Athena-first for query connector. Which engine has the highest customer overlap in FactorHouse's existing base?  
-- Build order resolved: v1 query-engine -> v2 reporter -> v3 direct-metadata is the working sequence (see Phased roadmap). Open question is whether any design partner needs reporter SDK pulled into v1 alongside polling.  
+- ~~Apache Spark vs Trino-first vs Athena-first for query connector~~ **Resolved: Trino-first**, per the components section, the risk-table mitigation, and the CLAUDE.md vertical-slice policy. Adapter order for v1: Trino (reference) -> Athena -> Snowflake -> Spark. Re-validate sequencing against design-partner customer overlap before each adapter slice.  
+- Build order: v1 then v2 then v3, or interleave reporter SDK earlier for security-conscious design partners?  
 - Reuse vs fork of Kpow's auth/RBAC code: is there a shared library?
 
 ## 11.1 Appendix: existing tools quick reference
