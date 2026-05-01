@@ -58,7 +58,7 @@ Per the five v1 views (PRD section "The five views"):
 |-------------------------|-----------------------------------|------------------------------------------------------------------------------------------------------------|----------|
 | Table health            | `$files` (size, content, partition) | `iceberg_metadata()` lacks `file_size_in_bytes` and partition tuple. Joining `parquet_metadata(file_path)` per data file is possible but slow and fragile. | None     |
 | Change timeline         | `$snapshots` (operation, summary, parent_id, schema_id) | `iceberg_snapshots()` returns only `sequence_number`, `snapshot_id`, `timestamp_ms`, `manifest_list`.       | None     |
-| Storage cost inventory  | `$files` + `$all_data_files`        | No file-size column; no all-snapshots view.                                                                 | None     |
+| Storage size inventory  | `$files` + `$all_data_files`        | No file-size column; no all-snapshots view.                                                                 | None     |
 | Maintenance debt        | `$files` + `$manifests`             | No manifest `length` / `added_data_files_count`. Manifest count derivable as `COUNT(DISTINCT manifest_path)` but file size still missing. | Minimal  |
 | Schema evolution        | `$snapshots.schema_id`              | `schema_id` not exposed in `iceberg_snapshots()`.                                                           | None     |
 

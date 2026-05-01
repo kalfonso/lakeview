@@ -19,7 +19,7 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 
 1. **Table health.** Current snapshot file count, size distribution, small-file ratio, delete file burden, manifest bloat. Single health score with transparent component breakdown. Time-series trends.  
 2. **Change timeline.** Snapshot history per table with operation type, deltas, engine info, schema id transitions. The "what happened over the weekend" view.  
-3. **Storage cost inventory.** Current snapshot bytes vs total referenced bytes (time-travel retention cost), per-partition cost attribution, file format and compression breakdown.  
+3. **Storage size inventory.** Current snapshot bytes vs total referenced bytes (time-travel retention bytes), per-partition size attribution, file format breakdown. Compression-codec breakdown and dollar-cost attribution are deferred to v2+.  
 4. **Maintenance debt prioritization.** Cross-table ranked list of tables most needing attention by small-file accumulation, snapshot bloat, delete file ratio, statistics staleness.  
 5. **Schema evolution.** Per-table schema timeline with column additions, drops, renames (tracked via stable IDs), type changes. Foundation for v3+ contracts module.
 
@@ -30,7 +30,9 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 - Deep Puffin/statistics forensics.  
 - Data contracts enforcement.  
 - AI/ML insights.  
-- Row-level data quality checks.
+- Row-level data quality checks.  
+- Dollar-cost attribution for storage (per-partition or per-table). Storage view 3 surfaces bytes only; pricing/storage-class/billing-API integration is deferred to v2+.  
+- File compression-codec breakdown. The Iceberg metadata views expose `file_format` (PARQUET/ORC/AVRO) but not the codec; codec detection requires file-footer reads, deferred to v2+.
 
 ### Success criteria
 
@@ -46,5 +48,5 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 - **Delete file burden.** Ratio of position/equality delete files (Iceberg v2 merge-on-read) to data files. High ratios indicate compaction is overdue.
 - **Snapshot bloat.** Excess retained snapshots beyond the table's expire policy, inflating storage and metadata-tree size.
 - **Statistics staleness.** Puffin / column-stats files older than the latest data commit, causing the planner to fall back to file-level stats.
-- **Time-travel retention cost.** Bytes referenced by historical snapshots beyond the current one. Visible as the gap between current-snapshot bytes and all-referenced bytes.
+- **Time-travel retention bytes.** Bytes referenced by historical snapshots beyond the current one. Visible as the gap between current-snapshot bytes and all-referenced bytes. v1 surfaces bytes only; dollar-cost attribution is deferred to v2+.
 - **Catalog vs storage drift.** Metadata files referenced by the catalog that are missing in object storage, or files in the table's storage prefix not referenced by any live snapshot. v1 surfaces the former; orphan detection (the latter) is v2+.
