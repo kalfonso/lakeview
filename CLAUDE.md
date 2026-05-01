@@ -85,6 +85,7 @@ Files:
 - docs/PRD.md
 - docs/DESIGN.md
 - mockups/lakeview_ui.html
+- test-fixture/README.md (local docker Iceberg lakehouse used by integration tests)
 
 Loading rules:
 1. Always read CLAUDE.md first.
@@ -92,6 +93,7 @@ Loading rules:
    - Code review: clojure-review skill
    - Bug investigation: docs/DESSIGN.md
    - Feature work: docs/PRD.md
+   - Integration test work: test-fixture/README.md
    - Strategic or system-wide analysis: all files
 
 ## Implementation Approach

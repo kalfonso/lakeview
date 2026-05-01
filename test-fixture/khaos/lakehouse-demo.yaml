@@ -1,0 +1,161 @@
+name: lakehouse-demo
+description: "Open Lakehouse Demo - Customers, Orders, and Shipments with correlated data"
+
+topics:
+  # Customers - 10 customers produced at high rate initially
+  - name: customers
+    partitions: 3
+    replication_factor: 1
+    num_producers: 1
+    num_consumer_groups: 0
+    producer_rate: 1
+
+    message_schema:
+      key_distribution: single
+      key_cardinality: 10
+      data_format: avro
+      fields:
+        - name: customer_id
+          type: int
+          min: 1
+          max: 10
+        - name: first_name
+          type: faker
+          provider: first_name
+        - name: last_name
+          type: faker
+          provider: last_name
+        - name: email
+          type: faker
+          provider: email
+        - name: phone
+          type: faker
+          provider: phone_number
+        - name: address
+          type: object
+          nullable: true
+          fields:
+            - name: street
+              type: faker
+              provider: street_address
+              nullable: true
+            - name: city
+              type: faker
+              provider: city
+              nullable: true
+            - name: state
+              type: faker
+              provider: state
+              nullable: true
+            - name: zip_code
+              type: faker
+              provider: postcode
+              nullable: true
+            - name: country
+              type: enum
+              values: [USA]
+              nullable: true
+        - name: created_at
+          type: timestamp
+
+    producer_config:
+      acks: "all"
+
+  # Orders - linked to customers
+  - name: orders
+    partitions: 6
+    replication_factor: 1
+    num_producers: 1
+    num_consumer_groups: 0
+    producer_rate: 2
+
+    message_schema:
+      key_distribution: uniform
+      key_cardinality: 1000
+      data_format: avro
+      fields:
+        - name: order_id
+          type: uuid
+        - name: customer_id
+          type: int
+          min: 1
+          max: 10
+        - name: order_date
+          type: timestamp
+        - name: status
+          type: enum
+          values: [pending, confirmed, processing, shipped, delivered]
+        - name: total_amount
+          type: float
+          min: 25.0
+          max: 500.0
+        - name: currency
+          type: enum
+          values: [USD]
+        - name: items
+          type: array
+          nullable: true
+          min_items: 1
+          max_items: 5
+          items:
+            type: object
+            nullable: true
+            fields:
+              - name: product_id
+                type: uuid
+                nullable: true
+              - name: product_name
+                type: faker
+                provider: word
+                nullable: true
+              - name: quantity
+                type: int
+                min: 1
+                max: 5
+                nullable: true
+              - name: unit_price
+                type: float
+                min: 10.0
+                max: 200.0
+                nullable: true
+
+    producer_config:
+      acks: "all"
+
+  # Shipments - linked to orders
+  - name: shipments
+    partitions: 3
+    replication_factor: 1
+    num_producers: 1
+    num_consumer_groups: 0
+    producer_rate: 1
+
+    message_schema:
+      key_distribution: uniform
+      key_cardinality: 500
+      data_format: avro
+      fields:
+        - name: shipment_id
+          type: uuid
+        - name: order_id
+          type: uuid
+        - name: carrier
+          type: enum
+          values: [UPS, FedEx, USPS, DHL]
+        - name: tracking_number
+          type: string
+          length: 20
+        - name: shipped_date
+          type: timestamp
+        - name: estimated_delivery
+          type: timestamp
+        - name: status
+          type: enum
+          values: [preparing, in_transit, out_for_delivery, delivered]
+        - name: weight_kg
+          type: float
+          min: 0.5
+          max: 25.0
+
+    producer_config:
+      acks: "all"
