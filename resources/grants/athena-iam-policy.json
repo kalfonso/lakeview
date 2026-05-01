@@ -1,0 +1,122 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AthenaWorkGroupActions",
+      "Effect": "Allow",
+      "Action": [
+        "athena:StartQueryExecution",
+        "athena:GetQueryExecution",
+        "athena:GetQueryResults",
+        "athena:GetQueryResultsStream",
+        "athena:StopQueryExecution",
+        "athena:GetWorkGroup"
+      ],
+      "Resource": [
+        "arn:aws:athena:REGION:ACCOUNT_ID:workgroup/lakeview"
+      ]
+    },
+    {
+      "Sid": "AthenaDataCatalogActions",
+      "Effect": "Allow",
+      "Action": [
+        "athena:ListDatabases",
+        "athena:ListTableMetadata",
+        "athena:GetDatabase",
+        "athena:GetDataCatalog",
+        "athena:GetTableMetadata"
+      ],
+      "Resource": [
+        "arn:aws:athena:REGION:ACCOUNT_ID:datacatalog/AwsDataCatalog"
+      ]
+    },
+    {
+      "Sid": "AthenaListDataCatalogs",
+      "Effect": "Allow",
+      "Action": [
+        "athena:ListDataCatalogs"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "GlueCatalogReadOnly",
+      "Effect": "Allow",
+      "Action": [
+        "glue:GetDatabase",
+        "glue:GetDatabases",
+        "glue:GetTable",
+        "glue:GetTables",
+        "glue:GetTableVersion",
+        "glue:GetTableVersions",
+        "glue:GetPartition",
+        "glue:GetPartitions",
+        "glue:SearchTables"
+      ],
+      "Resource": [
+        "arn:aws:glue:REGION:ACCOUNT_ID:catalog",
+        "arn:aws:glue:REGION:ACCOUNT_ID:database/*",
+        "arn:aws:glue:REGION:ACCOUNT_ID:table/*/*"
+      ]
+    },
+    {
+      "Sid": "AthenaResultsBucket",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:GetObject",
+        "s3:ListBucket",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": [
+        "arn:aws:s3:::RESULTS_BUCKET",
+        "arn:aws:s3:::RESULTS_BUCKET/lakeview/*"
+      ]
+    },
+    {
+      "Sid": "IcebergMetadataReadOnly",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:ListBucket",
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:aws:s3:::METADATA_BUCKET",
+        "arn:aws:s3:::METADATA_BUCKET/*/metadata/*"
+      ]
+    },
+    {
+      "Sid": "DenyDataMutations",
+      "Effect": "Deny",
+      "Action": [
+        "glue:CreateTable",
+        "glue:UpdateTable",
+        "glue:DeleteTable",
+        "glue:CreatePartition",
+        "glue:UpdatePartition",
+        "glue:DeletePartition",
+        "glue:BatchDeleteTable",
+        "glue:BatchDeletePartition",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:glue:REGION:ACCOUNT_ID:catalog",
+        "arn:aws:glue:REGION:ACCOUNT_ID:database/*",
+        "arn:aws:glue:REGION:ACCOUNT_ID:table/*/*",
+        "arn:aws:s3:::METADATA_BUCKET",
+        "arn:aws:s3:::METADATA_BUCKET/*"
+      ],
+      "Condition": {
+        "ArnNotLike": {
+          "aws:ResourceArn": [
+            "arn:aws:s3:::RESULTS_BUCKET",
+            "arn:aws:s3:::RESULTS_BUCKET/lakeview/*"
+          ]
+        }
+      }
+    }
+  ]
+}

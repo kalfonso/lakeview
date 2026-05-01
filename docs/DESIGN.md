@@ -35,7 +35,7 @@ Same as Kpow: data platform engineering teams and data platform leads at compani
 
 **Nimtable.** Apache 2.0, backed by RisingWave Labs. Web UI and REST API for browsing Iceberg catalogs (REST, Glue, S3 Tables, JDBC), inspecting schemas/snapshots/manifests, running ad-hoc SQL queries. Can serve as a REST catalog endpoint. Active development, \~1 year old. Stack is TypeScript/React frontend, Java/Kotlin backend. Closest direct comparison to what we'd build. Not aligned with FactorHouse's Clojure stack; using it as a foundation would create a stack mismatch and force us into a "fork of Nimtable" positioning that's hard to differentiate or charge enterprise prices for.
 
-**Apache Amoro (incubating).** Lakehouse management system focused on automated maintenance — file compaction, expiration, deduplication. Architecture centers on Amoro Management Service (AMS) plus distributed Optimizer workers. Java-based. Claimed 10x performance over Iceberg's Spark RewriteFiles procedure. Strong as a *maintenance backend* but not as a UI/observability *foundation*. Worth supporting as an optional pluggable maintenance executor in v2+; not a foundation for v1.
+**Apache Amoro (incubating).** Lakehouse management system focused on automated maintenance — file compaction, expiration, deduplication. Architecture centers on Amoro Management Service (AMS) plus distributed Optimizer workers. Java-based. Claimed 10x performance over Iceberg's Spark RewriteFiles procedure. Strong as a *maintenance backend* but not as a UI/observability *foundation*. Worth supporting as an optional pluggable maintenance executor alongside the maintenance-execution phase (see roadmap); not a foundation for v1.
 
 **OLake.** Go-based ingestion and CDC platform replicating databases into Iceberg. Adjacent to our space, not directly competitive. Their roadmap mentions "upcoming table observability and optimization features" but it isn't shipped today. Worth tracking as a potential partner or as a competitive signal in adjacent territory.
 
@@ -156,15 +156,15 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 * **Best feature-to-effort ratio for v1.** Metadata views answer the core operational questions: small files, snapshot history, schema evolution, storage size, partition layout, maintenance debt.  
 * **Lowest security review friction.** "We run SELECT queries against metadata views in your warehouse" is a request enterprise security teams understand and can scope cleanly.  
 * **Engine-level RBAC is well-understood.** Customers can grant metadata-views-only access via standard SQL grants per engine; no novel security primitives required.  
-* **The gaps Option 2 has are mostly v2+ features anyway.** Orphan detection, deep Puffin file introspection, catalog/storage drift detection (confirm these don’t come first in a customer pain ranking assessment).
+* **The gaps Option 2 has are mostly v3+ features anyway.** Orphan detection, deep Puffin file introspection, catalog/storage drift detection (confirm these don’t come first in a customer pain ranking assessment).
 
 ### Phased roadmap
 
-**v1 (months 0–3): query-engine polling.** REST/Glue/Snowflake/Unity catalog discovery.
+**v1 (months 0–3): query-engine polling.** Trino reference dialect with Athena, Snowflake, and Apache Spark adapters. REST/Glue/Snowflake/Unity catalog discovery. Databricks SQL deferred to v2 (lands alongside direct-metadata-read mode and Unity Catalog acceptance coverage); DuckDB deferred pending metadata-view exposure (see `docs/connector-duckdb-review.md`).
 
-**v2 (months 6-9): Direct metadata read for advanced features.** Add Iceberg Java library path for orphan detection, manifest forensics, catalog/storage drift. Optional, customer-controlled, fully scoped to metadata storage prefix.
+**v2 (months 3-6): MetricsReporter integration.** Ship reporter SDK, ingest endpoint, event-sourced enrichment of polling-derived state. Real-time activity layer atop the polling baseline. Strict-mode deployment option for customers that use ingestion approaches that support **MetricsReporter** and have stricter security requirements.
 
-**v3 (months 3–6): MetricsReporter integration.** Ship reporter SDK, ingest endpoint, event-sourced enrichment of polling-derived state. Real-time activity layer atop the polling baseline. Strict-mode deployment option for customers that use ingestion approaches that support **MetricsReporter** and have stricter security requirements.
+**v3 (months 6-9): Direct metadata read for advanced features.** Add Iceberg Java library path for orphan detection, manifest forensics, catalog/storage drift. Optional, customer-controlled, fully scoped to metadata storage prefix.
 
 **v3+ (6+): Maintenance execution.** Optional Amoro integration as a backend; native maintenance for customers not running Amoro.
 
@@ -189,15 +189,39 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 * **Metadata store:** PostgreSQL schema covering catalogs, namespaces, tables, snapshots, schemas, manifests, partition specs, scan runs, derived metrics time-series, findings.  
 * **Analytics engine:** Pure Clojure functions deriving health scores, debt rankings, drift detection from raw metadata. Async post-scan computation.  
 * **REST API \+ UI:** Thin layer over derived metrics. Five views as React components on Kpow's design system.  
-* **KPow/Flex integration?:** Bidirectional with Kpow/Flex. For Iceberg tables backing Kafka topics or ingested via Apache Flink.
+* **Kpow/Flex integration:** Bidirectional with Kpow/Flex. For Iceberg tables backing Kafka topics or ingested via Apache Flink. See "Streaming integration" below.
 
 ### Metadata view query reference
 
 The reference dialect is Trino. Translate per-engine adapters.
 
-**Table health (per table):**
+**Table health -- data files (per table):**
 
-| SELECT  COUNT(\*) AS total\_files,  SUM(file\_size\_in\_bytes) AS total\_bytes,  AVG(file\_size\_in\_bytes) AS avg\_file\_size,  APPROX\_PERCENTILE(file\_size\_in\_bytes, 0.5) AS p50\_file\_size,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN 1 ELSE 0 END) AS small\_files,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN file\_size\_in\_bytes ELSE 0 END) AS small\_file\_bytes,  COUNT(DISTINCT partition) AS partition\_countFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \= 0; |
+Covers the small-file, total-size, and partition-count axes of the
+health score. Restricted to `content = 0` (data files); delete files
+are queried separately below to feed the delete-burden component.
+
+| SELECT  COUNT(\*) AS total\_files,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS total\_bytes,  COALESCE(AVG(file\_size\_in\_bytes), 0) AS avg\_file\_size,  COALESCE(APPROX\_PERCENTILE(file\_size\_in\_bytes, 0.5), 0) AS p50\_file\_size,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN 1 ELSE 0 END) AS small\_files,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN file\_size\_in\_bytes ELSE 0 END) AS small\_file\_bytes,  COUNT(DISTINCT partition) AS partition\_countFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \= 0; |
+| :---- |
+
+**Delete file burden (per table):**
+
+PRD view 1 names "delete file burden" as a health-score component.
+Iceberg `$files.content` is an enum: `0` = data file, `1` = positional
+delete file, `2` = equality delete file. Delete files are an Iceberg
+v2 spec feature; v1 tables return zero rows from the query below.
+Engines without v2 support (rare in v1's connector list) raise on
+`content > 0`; the adapter coerces the result to zero in that case
+rather than failing the scan.
+
+The delete-burden component of the health score binds to
+`delete_files / GREATEST(data_files, 1)`; `data_files` is taken from the
+table-health query above. Score = 100 when the ratio is 0, 0 when the
+ratio is >= 1, linear in between (see `lakeview.health/delete-burden-component`).
+Bytes and record counts are surfaced in the UI tooltip but do not enter the
+score.
+
+| SELECT  COUNT(\*) AS delete\_files,  COALESCE(SUM(record\_count), 0) AS delete\_records,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS delete\_bytes,  SUM(CASE WHEN content \= 1 THEN 1 ELSE 0 END) AS positional\_delete\_files,  SUM(CASE WHEN content \= 2 THEN 1 ELSE 0 END) AS equality\_delete\_filesFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \> 0; |
 | :---- |
 
 **Snapshot timeline:**
@@ -212,9 +236,9 @@ The reference dialect is Trino. Translate per-engine adapters.
 | SELECT SUM(file\_size\_in\_bytes) AS current\_bytes FROM \<table\>$files; |
 | :---- |
 
-\-- All retained data files including historical snapshots
+\-- All retained data files including historical snapshots (Trino: $all\_files; filter to data files via content = 0)
 
-| SELECT SUM(file\_size\_in\_bytes) AS all\_referenced\_bytes,       COUNT(DISTINCT snapshot\_id) AS snapshot\_countFROM \<table\>$all\_data\_files; |
+| SELECT SUM(file\_size\_in\_bytes) AS all\_referenced\_bytes,       COUNT(DISTINCT snapshot\_id) AS snapshot\_countFROM \<table\>$all\_filesWHERE content = 0; |
 | :---- |
 
 **Per-partition cost:**
@@ -227,16 +251,27 @@ The reference dialect is Trino. Translate per-engine adapters.
 | SELECT COUNT(\*) AS manifest\_count,       SUM(length) AS total\_manifest\_bytes,       AVG(added\_data\_files\_count \+ existing\_data\_files\_count) AS avg\_files\_per\_manifestFROM \<table\>$manifests; |
 | :---- |
 
+
+**File format breakdown:**
+
+| SELECT file\_format, COUNT(\*) AS files, SUM(file\_size\_in\_bytes) AS bytesFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content = 0GROUP BY file\_format; |
+| :---- |
+
+Note: compression detection requires reading file footers (out of v1 scope). The metrics columns on `$files` expose per-column sizes but not codec.
+
 **Schema evolution (partial via metadata views; complete via Iceberg Java library):**
 
-| SELECT DISTINCT schema\_id FROM \<table\>$snapshots ORDER BY committed\_at; |
+| SELECT schema\_id, MIN(committed\_at) AS first\_seen FROM \<table\>$snapshots GROUP BY schema\_id ORDER BY first\_seen; |
 | :---- |
 
 Then resolve schema details via `loadTable` for full diff.
 
 **Engine coverage note.** The reference SQL above runs as-written on
 engines that expose Spark-style metadata namespaces (Trino, Athena, Spark,
-Snowflake INFORMATION\_SCHEMA, Databricks SQL). DuckDB does not currently
+Snowflake INFORMATION\_SCHEMA, Databricks SQL). v1 ships adapters for
+Trino (reference dialect), Athena, Snowflake, and Spark only; Databricks
+SQL is deferred to v2 to land alongside direct-metadata-read mode and
+proper Unity Catalog acceptance coverage. DuckDB does not currently
 expose `<table>$<view>` metadata views; its iceberg extension surfaces
 only `iceberg_metadata()` and `iceberg_snapshots()` table-valued
 functions, neither of which projects `file_size_in_bytes`, the partition
@@ -248,12 +283,15 @@ for the gap analysis.
 
 Per-engine reference grants documented in onboarding docs. Pattern: customer creates a dedicated database role/user, grants `SELECT` on metadata views only, denies `SELECT` on base tables. Where engines do not natively support this distinction at the metadata-view level, customers either grant base-table SELECT (broader access) or use direct-metadata-read mode in v3.
 
-Reference grant patterns to document:
+Reference grant patterns to document (v1 connectors):
 
 * Trino with Ranger/OPA: policy excluding base-table SELECT, allowing metadata-table SELECT.  
 * Snowflake: grants on `INFORMATION_SCHEMA.ICEBERG_*` views, deny on base tables.  
-* Databricks SQL: USE CATALOG/SCHEMA \+ BROWSE, no SELECT on tables.  
 * Apache Spark / Athena: catalog-level grants per Glue/Unity model.
+
+Databricks SQL (USE CATALOG/SCHEMA \+ BROWSE, no SELECT on tables) is the
+cleanest native metadata-vs-data DCL split in the ecosystem; the grant
+pattern is documented when the v2 Databricks SQL connector lands.
 
 ### Internal RBAC
 
@@ -308,7 +346,7 @@ These benefit the v2 reporter integration and improve the ecosystem.
 ## Open questions
 
 - Naming. "**LakeView**" is a placeholder. FactorHouse naming should be consistent with the Kpow/Flex pattern. Options: short noun, possibly geological/lake-themed, four characters preferred.  
-- Apache Spark vs Trino-first vs Athena-first for query connector. Which engine has the highest customer overlap in FactorHouse's existing base?  
+- ~~Apache Spark vs Trino-first vs Athena-first for query connector~~ **Resolved: Trino-first**, per the components section, the risk-table mitigation, and the CLAUDE.md vertical-slice policy. Adapter order for v1: Trino (reference) -> Athena -> Snowflake -> Spark. Re-validate sequencing against design-partner customer overlap before each adapter slice.  
 - Build order: v1 then v2 then v3, or interleave reporter SDK earlier for security-conscious design partners?  
 - Reuse vs fork of Kpow's auth/RBAC code: is there a shared library?
 
@@ -317,7 +355,7 @@ These benefit the v2 reporter integration and improve the ecosystem.
 | Tool | License | Stack | Primary capability | Fit as foundation |
 | :---- | :---- | :---- | :---- | :---- |
 | Nimtable | Apache 2.0 | TS/React \+ JVM | Catalog UI, browsing, ad-hoc SQL | No — stack mismatch |
-| Apache Amoro | Apache 2.0 | Java | Automated maintenance | As v2+ optional backend |
+| Apache Amoro | Apache 2.0 | Java | Automated maintenance | Optional backend in the maintenance-execution phase |
 | OLake | Apache 2.0 | Go | Ingestion / CDC | Adjacent, not foundational |
 | Sifflet | Commercial | SaaS | Generic data observability with Iceberg awareness | Competitor |
 | Monte Carlo | Commercial | SaaS | Generic data observability | Competitor |

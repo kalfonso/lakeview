@@ -16,8 +16,22 @@
    and against the future Iceberg-Java-derived data without changes."
   (:require [clojure.set :as set]))
 
-(defn- by-id [columns]
-  (into {} (map (juxt :id identity)) columns))
+(defn- by-id
+  "Index `columns` by `:id`. Iceberg guarantees ids are unique within a
+   schema; a duplicate is a sign of catalog corruption, not a quirk to
+   smooth over. Throw with the duplicate ids so the scanner can surface
+   a finding rather than silently last-write-wins through `into`."
+  [columns]
+  (let [ids (mapv :id columns)
+        dup (->> ids
+                 frequencies
+                 (keep (fn [[id n]] (when (> n 1) id)))
+                 sort
+                 vec)]
+    (when (seq dup)
+      (throw (ex-info "duplicate column ids in schema"
+                      {:duplicate-ids dup})))
+    (into {} (map (juxt :id identity)) columns)))
 
 (defn- ids-set [columns]
   (into #{} (map :id) columns))
@@ -63,7 +77,7 @@
              (keep (fn [id]
                      (let [at (:type (a-by id))
                            bt (:type (b-by id))]
-                       (when (and at bt (not= at bt))
+                       (when (not= at bt)
                          {:id   id
                           :name (:name (b-by id) (:name (a-by id)))
                           :from at :to bt}))))

@@ -17,7 +17,6 @@
             [lakeview.health :as health]
             [lakeview.catalog :as catalog]
             [lakeview.timeline :as timeline]
-            [lakeview.debt :as debt]
             [lakeview.sql.trino :as trino]))
 
 (defn- one-row
@@ -111,24 +110,11 @@
   "PRD view 4: maintenance-debt prioritization.
 
    Score every table-ref in `table-refs`, sort by lowest health score
-   first, and enrich with cross-table analytics: per-axis worst-offender
-   lists, fleet-wide debt totals, and a recommended action per table.
-
-   Returns
-     {:tables [...ranked entries from health/rank-debt...]
-      :summary {<axis-key> {:label :total :tables}}
-      :by-axis {<axis-key> [{:table-ref :magnitude :component} ...]}
-      :recommendations [{:table-ref :score :actions [...]} ...]}
-
-   The caller may trim `:tables` to a top-N for UI display; analytics
-   are computed over the full set so the summary stays accurate."
-  ([eng table-refs] (debt-view eng table-refs {}))
-  ([eng table-refs opts]
-   (let [scored (->> table-refs
-                     (map (fn [tr] {:table-ref tr :metrics (collect-metrics eng tr)}))
-                     health/rank-debt)]
-     (merge {:tables (vec scored)}
-            (debt/analyze scored opts)))))
+   first. Caller may further trim to a top-N for UI display."
+  [eng table-refs]
+  (->> table-refs
+       (map (fn [tr] {:table-ref tr :metrics (collect-metrics eng tr)}))
+       health/rank-debt))
 
 (defn schema-view
   "PRD view 5: schema evolution.
