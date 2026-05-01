@@ -195,9 +195,33 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 
 The reference dialect is Trino. Translate per-engine adapters.
 
-**Table health (per table):**
+**Table health -- data files (per table):**
 
-| SELECT  COUNT(\*) AS total\_files,  SUM(file\_size\_in\_bytes) AS total\_bytes,  AVG(file\_size\_in\_bytes) AS avg\_file\_size,  APPROX\_PERCENTILE(file\_size\_in\_bytes, 0.5) AS p50\_file\_size,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN 1 ELSE 0 END) AS small\_files,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN file\_size\_in\_bytes ELSE 0 END) AS small\_file\_bytes,  COUNT(DISTINCT partition) AS partition\_countFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \= 0; |
+Covers the small-file, total-size, and partition-count axes of the
+health score. Restricted to `content = 0` (data files); delete files
+are queried separately below to feed the delete-burden component.
+
+| SELECT  COUNT(\*) AS total\_files,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS total\_bytes,  COALESCE(AVG(file\_size\_in\_bytes), 0) AS avg\_file\_size,  COALESCE(APPROX\_PERCENTILE(file\_size\_in\_bytes, 0.5), 0) AS p50\_file\_size,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN 1 ELSE 0 END) AS small\_files,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN file\_size\_in\_bytes ELSE 0 END) AS small\_file\_bytes,  COUNT(DISTINCT partition) AS partition\_countFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \= 0; |
+| :---- |
+
+**Delete file burden (per table):**
+
+PRD view 1 names "delete file burden" as a health-score component.
+Iceberg `$files.content` is an enum: `0` = data file, `1` = positional
+delete file, `2` = equality delete file. Delete files are an Iceberg
+v2 spec feature; v1 tables return zero rows from the query below.
+Engines without v2 support (rare in v1's connector list) raise on
+`content > 0`; the adapter coerces the result to zero in that case
+rather than failing the scan.
+
+The delete-burden component of the health score binds to
+`delete_files / GREATEST(data_files, 1)`; `data_files` is taken from the
+table-health query above. Score = 100 when the ratio is 0, 0 when the
+ratio is >= 1, linear in between (see `lakeview.health/delete-burden-component`).
+Bytes and record counts are surfaced in the UI tooltip but do not enter the
+score.
+
+| SELECT  COUNT(\*) AS delete\_files,  COALESCE(SUM(record\_count), 0) AS delete\_records,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS delete\_bytes,  SUM(CASE WHEN content \= 1 THEN 1 ELSE 0 END) AS positional\_delete\_files,  SUM(CASE WHEN content \= 2 THEN 1 ELSE 0 END) AS equality\_delete\_filesFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \> 0; |
 | :---- |
 
 **Snapshot timeline:**
