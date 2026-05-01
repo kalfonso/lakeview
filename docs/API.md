@@ -187,8 +187,9 @@ POST /api/v1/engines        (admin)
 ```
 
 `kind` is one of: `trino`, `athena`, `snowflake`, `databricks-sql`,
-`spark`, `duckdb`. Engine-level RBAC requirements per kind are documented
-in `resources/grants/` (see `koan/iam-grants-reference`).
+`spark`. Engine-level RBAC requirements per kind are documented
+in `resources/grants/` (see `koan/iam-grants-reference`). DuckDB is
+deferred from v1; see `docs/connector-duckdb-review.md`.
 
 ## 3. Discovery
 

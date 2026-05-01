@@ -242,6 +242,16 @@ Note: compression detection requires reading file footers (out of v1 scope). The
 
 Then resolve schema details via `loadTable` for full diff.
 
+**Engine coverage note.** The reference SQL above runs as-written on
+engines that expose Spark-style metadata namespaces (Trino, Athena, Spark,
+Snowflake INFORMATION\_SCHEMA, Databricks SQL). DuckDB does not currently
+expose `<table>$<view>` metadata views; its iceberg extension surfaces
+only `iceberg_metadata()` and `iceberg_snapshots()` table-valued
+functions, neither of which projects `file_size_in_bytes`, the partition
+tuple, snapshot `summary` map, or `schema_id`. DuckDB is therefore
+deferred from the v1 connector list -- see `docs/connector-duckdb-review.md`
+for the gap analysis.
+
 ### 7.4 RBAC for product access to metadata views
 
 Per-engine reference grants documented in onboarding docs. Pattern: customer creates a dedicated database role/user, grants `SELECT` on metadata views only, denies `SELECT` on base tables. Where engines do not natively support this distinction at the metadata-view level, customers either grant base-table SELECT (broader access) or use direct-metadata-read mode in v3.
