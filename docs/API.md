@@ -379,7 +379,7 @@ and `transitions` (they cannot be ordered). `transitions` keys are
 kebab-case; `committed-at` carries the ISO-8601 timestamp of the
 snapshot at which `schema_id` changed.
 
-### 4.3 Storage cost (PRD view 3)
+### 4.3 Storage size (PRD view 3)
 
 ```
 GET /api/v1/catalogs/{catalog-id}/tables/{schema}.{table}/storage?top-partitions=20

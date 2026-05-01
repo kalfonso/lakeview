@@ -28,7 +28,7 @@ SELECT count(*) AS manifest_count,
        sum(length) AS total_manifest_bytes
 FROM "iceberg"."analytics"."events$manifests";
 
--- ---- $partitions: per-partition cost.
+-- ---- $partitions: per-partition size.
 SELECT partition, file_count
 FROM "iceberg"."analytics"."events$partitions"
 LIMIT 5;
@@ -48,7 +48,7 @@ FROM "iceberg"."analytics"."events$metadata_log_entries"
 ORDER BY timestamp DESC
 LIMIT 5;
 
--- ---- $all_data_files: storage cost across retained snapshots.
+-- ---- $all_data_files: storage size across retained snapshots.
 SELECT count(*) AS all_files,
        sum(file_size_in_bytes) AS all_bytes
 FROM "iceberg"."analytics"."events$all_data_files";

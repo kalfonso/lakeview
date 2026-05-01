@@ -10,7 +10,7 @@
    View map: PRD §6.3
      1. table-health        -> health-view
      2. change-timeline     -> timeline-view
-     3. storage-cost        -> storage-view
+     3. storage-size        -> storage-view
      4. maintenance-debt    -> debt-view
      5. schema-evolution    -> schema-view"
   (:require [lakeview.engine :as engine]
@@ -87,10 +87,11 @@
      :summary   (timeline/analyze rows)}))
 
 (defn storage-view
-  "PRD view 3: storage cost inventory.
+  "PRD view 3: storage size inventory.
 
-   Returns current vs all-referenced bytes (time-travel cost), top-N
-   partitions by bytes, and a derived bloat multiplier."
+   Returns current vs all-referenced bytes (time-travel retention bytes),
+   top-N partitions by bytes, and a derived bloat multiplier. Bytes only;
+   dollar-cost attribution is deferred to v2+."
   [eng table-ref top-partitions]
   (let [current   (one-row eng (trino/current-storage-bytes-sql table-ref))
         referenced (one-row eng (trino/all-referenced-bytes-sql table-ref))
