@@ -84,7 +84,7 @@ User instructions always override this file.
 Files:
 - docs/PRD.md
 - docs/DESIGN.md
-- docs/MOCKUP.md
+- mockups/lakeview_ui.html
 
 Loading rules:
 1. Always read CLAUDE.md first.
@@ -93,3 +93,16 @@ Loading rules:
    - Bug investigation: docs/DESSIGN.md
    - Feature work: docs/PRD.md
    - Strategic or system-wide analysis: all files
+
+## Implementation Approach
+- Prefer thin vertical slices through every layer the change needs (catalog adapter -> query engine connector -> scanner/scheduler -> metadata store -> REST API -> UI view) over completing one layer at a time.
+- Each slice must be demoable end-to-end and covered by an integration test exercising the full path.
+- Use one of the five views (table health, change timeline, storage cost, maintenance debt, schema evolution) as the natural slice unit.
+- First cut per view: single catalog, single engine (Trino-first per DESIGN.md), single namespace; expand axes in follow-up slices.
+- Stub adjacent slices with fixed values or canned responses rather than block on parallel work.
+- Cut scope within a slice before cutting layers. A working narrow slice beats a broad half-built layer.
+- Persistence schema additions land in the same slice as the query that writes them and the API that serves them.
+- No speculative scaffolding: no empty adapters, no unused REST endpoints, no UI shells for layers the slice does not exercise.
+- Document per slice: catalog, engine, table, UI view, expected output for manual verification.
+- Integration tests hit a real Iceberg table fixture through the full slice; mock only systems outside lakeview's control.
+- Defer cross-slice refactors and shared abstractions until 2+ slices reveal real duplication.

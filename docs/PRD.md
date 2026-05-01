@@ -7,7 +7,7 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 ### In scope (v1)
 
 - Catalog discovery and registration: REST (Glue, Polaris, Nessie, generic), AWS Glue, Unity Catalog (Databricks-hosted and OSS).  
-- Query engine connectors: DuckDB, Trino, Athena, Snowflake, Databricks SQL, Apache Spark.  
+- Query engine connectors: Trino (reference dialect), Athena, Snowflake, Apache Spark. Databricks SQL deferred to v2 alongside direct-metadata-read mode (Unity Catalog interaction and metadata-vs-data DCL parity); DuckDB deferred pending metadata-view exposure (see `docs/connector-duckdb-review.md`).  
 - Five operational views (see §6.3).  
 - Streaming correlation: when Kpow and Flex are present in the same network, enrich Iceberg table views with upstream Kafka topic and Flink job context.  
 - REST API matching Kpow conventions.  
@@ -38,3 +38,13 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 - Native Kpow and Flex integration shipped concurrently.  
 - AWS Marketplace listing live.  
 - Customer NPS or equivalent indicating willingness to recommend to peers running similar stacks.
+
+### Glossary
+
+- **Small file.** A data file under the configured threshold (LakeView default 32 MiB / 33,554,432 bytes). High small-file ratios degrade scan planning and read throughput.
+- **Manifest bloat.** A table whose manifest list contains many small or under-utilised manifests, raising planning cost. Surfaced via `avg_files_per_manifest` against a target.
+- **Delete file burden.** Ratio of position/equality delete files (Iceberg v2 merge-on-read) to data files. High ratios indicate compaction is overdue.
+- **Snapshot bloat.** Excess retained snapshots beyond the table's expire policy, inflating storage and metadata-tree size.
+- **Statistics staleness.** Puffin / column-stats files older than the latest data commit, causing the planner to fall back to file-level stats.
+- **Time-travel retention cost.** Bytes referenced by historical snapshots beyond the current one. Visible as the gap between current-snapshot bytes and all-referenced bytes.
+- **Catalog vs storage drift.** Metadata files referenced by the catalog that are missing in object storage, or files in the table's storage prefix not referenced by any live snapshot. v1 surfaces the former; orphan detection (the latter) is v2+.
