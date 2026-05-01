@@ -186,10 +186,11 @@ GET /api/v1/engines
 POST /api/v1/engines        (admin)
 ```
 
-`kind` is one of: `trino`, `athena`, `snowflake`, `databricks-sql`,
-`spark`. Engine-level RBAC requirements per kind are documented
-in `resources/grants/` (see `koan/iam-grants-reference`). DuckDB is
-deferred from v1; see `docs/connector-duckdb-review.md`.
+`kind` is one of: `trino`, `athena`, `snowflake`, `spark`. Engine-level
+RBAC requirements per kind are documented in `resources/grants/` (see
+`koan/iam-grants-reference`). Databricks SQL is deferred to v2 alongside
+direct-metadata-read mode; DuckDB is deferred pending metadata-view
+exposure -- see `docs/connector-duckdb-review.md`.
 
 ## 3. Discovery
 
