@@ -160,7 +160,7 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 
 ### Phased roadmap
 
-**v1 (months 0–3): query-engine polling.** REST/Glue/Snowflake/Unity catalog discovery.
+**v1 (months 0–3): query-engine polling.** Trino reference dialect with Athena, Snowflake, and Apache Spark adapters. REST/Glue/Snowflake/Unity catalog discovery. Databricks SQL deferred to v2 (lands alongside direct-metadata-read mode and Unity Catalog acceptance coverage); DuckDB deferred pending metadata-view exposure (see `docs/connector-duckdb-review.md`).
 
 **v2 (months 6-9): Direct metadata read for advanced features.** Add Iceberg Java library path for orphan detection, manifest forensics, catalog/storage drift. Optional, customer-controlled, fully scoped to metadata storage prefix.
 
@@ -260,7 +260,10 @@ Then resolve schema details via `loadTable` for full diff.
 
 **Engine coverage note.** The reference SQL above runs as-written on
 engines that expose Spark-style metadata namespaces (Trino, Athena, Spark,
-Snowflake INFORMATION\_SCHEMA, Databricks SQL). DuckDB does not currently
+Snowflake INFORMATION\_SCHEMA, Databricks SQL). v1 ships adapters for
+Trino (reference dialect), Athena, Snowflake, and Spark only; Databricks
+SQL is deferred to v2 to land alongside direct-metadata-read mode and
+proper Unity Catalog acceptance coverage. DuckDB does not currently
 expose `<table>$<view>` metadata views; its iceberg extension surfaces
 only `iceberg_metadata()` and `iceberg_snapshots()` table-valued
 functions, neither of which projects `file_size_in_bytes`, the partition
@@ -272,12 +275,15 @@ for the gap analysis.
 
 Per-engine reference grants documented in onboarding docs. Pattern: customer creates a dedicated database role/user, grants `SELECT` on metadata views only, denies `SELECT` on base tables. Where engines do not natively support this distinction at the metadata-view level, customers either grant base-table SELECT (broader access) or use direct-metadata-read mode in v3.
 
-Reference grant patterns to document:
+Reference grant patterns to document (v1 connectors):
 
 * Trino with Ranger/OPA: policy excluding base-table SELECT, allowing metadata-table SELECT.  
 * Snowflake: grants on `INFORMATION_SCHEMA.ICEBERG_*` views, deny on base tables.  
-* Databricks SQL: USE CATALOG/SCHEMA \+ BROWSE, no SELECT on tables.  
 * Apache Spark / Athena: catalog-level grants per Glue/Unity model.
+
+Databricks SQL (USE CATALOG/SCHEMA \+ BROWSE, no SELECT on tables) is the
+cleanest native metadata-vs-data DCL split in the ecosystem; the grant
+pattern is documented when the v2 Databricks SQL connector lands.
 
 ### Internal RBAC
 
@@ -332,7 +338,7 @@ These benefit the v2 reporter integration and improve the ecosystem.
 ## Open questions
 
 - Naming. "**LakeView**" is a placeholder. FactorHouse naming should be consistent with the Kpow/Flex pattern. Options: short noun, possibly geological/lake-themed, four characters preferred.  
-- Apache Spark vs Trino-first vs Athena-first for query connector. Which engine has the highest customer overlap in FactorHouse's existing base?  
+- ~~Apache Spark vs Trino-first vs Athena-first for query connector~~ **Resolved: Trino-first**, per the components section, the risk-table mitigation, and the CLAUDE.md vertical-slice policy. Adapter order for v1: Trino (reference) -> Athena -> Snowflake -> Spark. Re-validate sequencing against design-partner customer overlap before each adapter slice.  
 - Build order: v1 then v2 then v3, or interleave reporter SDK earlier for security-conscious design partners?  
 - Reuse vs fork of Kpow's auth/RBAC code: is there a shared library?
 
