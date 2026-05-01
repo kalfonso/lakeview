@@ -35,7 +35,7 @@ Same as Kpow: data platform engineering teams and data platform leads at compani
 
 **Nimtable.** Apache 2.0, backed by RisingWave Labs. Web UI and REST API for browsing Iceberg catalogs (REST, Glue, S3 Tables, JDBC), inspecting schemas/snapshots/manifests, running ad-hoc SQL queries. Can serve as a REST catalog endpoint. Active development, \~1 year old. Stack is TypeScript/React frontend, Java/Kotlin backend. Closest direct comparison to what we'd build. Not aligned with FactorHouse's Clojure stack; using it as a foundation would create a stack mismatch and force us into a "fork of Nimtable" positioning that's hard to differentiate or charge enterprise prices for.
 
-**Apache Amoro (incubating).** Lakehouse management system focused on automated maintenance — file compaction, expiration, deduplication. Architecture centers on Amoro Management Service (AMS) plus distributed Optimizer workers. Java-based. Claimed 10x performance over Iceberg's Spark RewriteFiles procedure. Strong as a *maintenance backend* but not as a UI/observability *foundation*. Worth supporting as an optional pluggable maintenance executor in v2+; not a foundation for v1.
+**Apache Amoro (incubating).** Lakehouse management system focused on automated maintenance — file compaction, expiration, deduplication. Architecture centers on Amoro Management Service (AMS) plus distributed Optimizer workers. Java-based. Claimed 10x performance over Iceberg's Spark RewriteFiles procedure. Strong as a *maintenance backend* but not as a UI/observability *foundation*. Worth supporting as an optional pluggable maintenance executor alongside the maintenance-execution phase (see roadmap); not a foundation for v1.
 
 **OLake.** Go-based ingestion and CDC platform replicating databases into Iceberg. Adjacent to our space, not directly competitive. Their roadmap mentions "upcoming table observability and optimization features" but it isn't shipped today. Worth tracking as a potential partner or as a competitive signal in adjacent territory.
 
@@ -212,9 +212,9 @@ The reference dialect is Trino. Translate per-engine adapters.
 | SELECT SUM(file\_size\_in\_bytes) AS current\_bytes FROM \<table\>$files; |
 | :---- |
 
-\-- All retained data files including historical snapshots
+\-- All retained data files including historical snapshots (Trino: $all\_files; filter to data files via content = 0)
 
-| SELECT SUM(file\_size\_in\_bytes) AS all\_referenced\_bytes,       COUNT(DISTINCT snapshot\_id) AS snapshot\_countFROM \<table\>$all\_data\_files; |
+| SELECT SUM(file\_size\_in\_bytes) AS all\_referenced\_bytes,       COUNT(DISTINCT snapshot\_id) AS snapshot\_countFROM \<table\>$all\_filesWHERE content = 0; |
 | :---- |
 
 **Per-partition cost:**
@@ -227,9 +227,17 @@ The reference dialect is Trino. Translate per-engine adapters.
 | SELECT COUNT(\*) AS manifest\_count,       SUM(length) AS total\_manifest\_bytes,       AVG(added\_data\_files\_count \+ existing\_data\_files\_count) AS avg\_files\_per\_manifestFROM \<table\>$manifests; |
 | :---- |
 
+
+**File format breakdown:**
+
+| SELECT file\_format, COUNT(\*) AS files, SUM(file\_size\_in\_bytes) AS bytesFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content = 0GROUP BY file\_format; |
+| :---- |
+
+Note: compression detection requires reading file footers (out of v1 scope). The metrics columns on `$files` expose per-column sizes but not codec.
+
 **Schema evolution (partial via metadata views; complete via Iceberg Java library):**
 
-| SELECT DISTINCT schema\_id FROM \<table\>$snapshots ORDER BY committed\_at; |
+| SELECT schema\_id, MIN(committed\_at) AS first\_seen FROM \<table\>$snapshots GROUP BY schema\_id ORDER BY first\_seen; |
 | :---- |
 
 Then resolve schema details via `loadTable` for full diff.
@@ -307,7 +315,7 @@ These benefit the v2 reporter integration and improve the ecosystem.
 | Tool | License | Stack | Primary capability | Fit as foundation |
 | :---- | :---- | :---- | :---- | :---- |
 | Nimtable | Apache 2.0 | TS/React \+ JVM | Catalog UI, browsing, ad-hoc SQL | No — stack mismatch |
-| Apache Amoro | Apache 2.0 | Java | Automated maintenance | As v2+ optional backend |
+| Apache Amoro | Apache 2.0 | Java | Automated maintenance | Optional backend in the maintenance-execution phase |
 | OLake | Apache 2.0 | Go | Ingestion / CDC | Adjacent, not foundational |
 | Sifflet | Commercial | SaaS | Generic data observability with Iceberg awareness | Competitor |
 | Monte Carlo | Commercial | SaaS | Generic data observability | Competitor |
