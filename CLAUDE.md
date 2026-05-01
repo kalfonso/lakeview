@@ -84,7 +84,7 @@ User instructions always override this file.
 Files:
 - docs/PRD.md
 - docs/DESIGN.md
-- docs/MOCKUP.md
+- mockups/lakeview_ui.html
 
 Loading rules:
 1. Always read CLAUDE.md first.
