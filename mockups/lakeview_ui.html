@@ -725,7 +725,7 @@ const schemaData=[
   {id:15,name:"warehouse_id",type:"int",req:false,doc:"Fulfillment center"},
   {id:16,name:"metadata",type:"map<string,string>",req:false,doc:"Ext attributes"},
   {id:17,name:"tags",type:"list<string>",req:false,doc:"Product tags"},
-  {id:18,name:"_row_id",type:"long",req:true,doc:"Internal row id"},
+  {id:18,name:"loyalty_tier",type:"string",req:false,doc:"Loyalty programme tier"},
 ];
 function renderSchema(rows){
   const tbody=document.getElementById('schema-body');
