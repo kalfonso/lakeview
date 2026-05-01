@@ -1,8 +1,6 @@
 -- 003 scan-runs-and-metrics
 -- Operational telemetry: an append-only audit of every scan attempt
 -- (scan_runs) and the time-series of derived per-table metrics (metrics).
--- The metrics table is converted to a TimescaleDB hypertable in
--- migration 005 when the extension is available.
 
 CREATE TABLE scan_runs (
     id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -63,8 +61,7 @@ CREATE TABLE metrics (
 COMMENT ON TABLE  metrics IS
     'Time-series of derived per-table metrics: file counts, byte sizes, ' ||
     'health-score components, debt-axis values. One row per ' ||
-    '(table_id, metric_name, observed_at). Becomes a TimescaleDB ' ||
-    'hypertable in migration 005 if the extension is present.';
+    '(table_id, metric_name, observed_at).';
 COMMENT ON COLUMN metrics.metric_name IS
     'Stable identifier such as "small_file_ratio", "manifest_count", ' ||
     '"health.score", "debt.small-files". Treat the dot-namespaced form ' ||

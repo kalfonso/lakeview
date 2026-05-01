@@ -16,8 +16,6 @@ resources/migrations/
   003-scan-runs-and-metrics.down.sql
   004-findings.up.sql
   004-findings.down.sql
-  005-timescaledb-hypertable.up.sql
-  005-timescaledb-hypertable.down.sql
 ```
 
 Naming convention: `NNN-kebab-name.{up,down}.sql`. The numeric prefix is
@@ -40,7 +38,7 @@ the SQL itself is portable.
 | `partition_specs` | Versioned partition spec definitions                         | schema scan  |
 | `manifests`       | Per-snapshot manifest entries (v2 direct-metadata only)      | direct-metadata path |
 | `scan_runs`       | Append-only audit of every scan attempt                      | scheduler    |
-| `metrics`         | Time-series of derived per-table metrics (TimescaleDB)       | analytics    |
+| `metrics`         | Time-series of derived per-table metrics                     | analytics    |
 | `findings`        | Surfaced operational issues per table                        | analytics    |
 
 ## Acquisition path coverage
@@ -83,29 +81,10 @@ The schema covers all three acquisition paths from DESIGN.md §6:
   `operation`, `acquisition_mode`, `scan_kind`) use `CHECK` constraints.
   Add new values via a migration that drops and recreates the check.
 
-## TimescaleDB
-
-`metrics` is converted to a TimescaleDB hypertable in migration `005`
-with a 7-day chunk interval and a 90-day retention policy. The
-conversion is gated on `pg_extension` so plain PostgreSQL deployments
-skip it transparently and queries against `metrics` work unchanged.
-
-To enable TimescaleDB before running migrations:
-
-```sql
-CREATE EXTENSION IF NOT EXISTS timescaledb;
-```
-
-If TimescaleDB is enabled later, re-running migration 005 is safe:
-`create_hypertable(..., if_not_exists => TRUE, migrate_data => TRUE)`
-will pick up existing rows.
-
 ## Reverting
 
-`down.sql` files exist for every migration. Migration 005's down does
-**not** demote the hypertable back to a plain table - TimescaleDB
-provides no clean inverse. Reverting 005 only removes the retention
-policy; reverting 003 drops and recreates `metrics`, discarding history.
+`down.sql` files exist for every migration. Reverting 003 drops and
+recreates `metrics`, discarding history.
 
 ## Linting
 

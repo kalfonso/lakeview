@@ -176,7 +176,7 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 
 * **Backend:** Clojure on JVM. Direct interop with Iceberg Java library for catalog discovery and table loading.  
 * **Frontend:** ClojureScript with Reagent/re-frame, reusing Kpow component library.  
-* **Persistence:** PostgreSQL with TimescaleDB extension for time-series metrics.  
+* **Persistence:** PostgreSQL.  
 * **API:** Pedestal or Reitit \+ Jetty, REST conventions matching Kpow.  
 * **Auth:** Shared with Kpow where possible; SSO/OIDC for enterprise.  
 * **Deployment:** Docker, Helm chart, AWS Marketplace AMI.
