@@ -42,18 +42,20 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .badge-gray{background:#21262d;color:#8b949e;border:1px solid #30363d}
 .badge-blue{background:#0d1f3c;color:#58a6ff;border:1px solid #1f6feb}
 .badge-amber{background:#2d1b00;color:#d29922;border:1px solid #9e6a03}
+.badge-red{background:#2d0d12;color:#f85149;border:1px solid #b62324}
+.badge-violet{background:#1d143f;color:#a371f7;border:1px solid #6639ba}
 .stats-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
 .stat-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:12px 14px}
 .stat-label{font-size:11px;color:#6e7681;margin-bottom:4px}
 .stat-value{font-size:20px;font-weight:500;color:#e6edf3;font-variant-numeric:tabular-nums}
 .stat-sub{font-size:11px;color:#484f58;margin-top:2px}
-.tabs{display:flex;gap:0;border-bottom:1px solid #21262d;margin-bottom:16px}
+.tabs{display:flex;gap:0;border-bottom:1px solid #21262d;margin-bottom:16px;flex-wrap:wrap}
 .tab{padding:8px 14px;cursor:pointer;color:#6e7681;font-size:13px;border-bottom:2px solid transparent;margin-bottom:-1px}
 .tab:hover{color:#c9d1d9}
 .tab.active{color:#10b981;border-bottom-color:#10b981}
 .panel{display:none}
 .panel.active{display:block}
-.table-wrap{background:#161b22;border:1px solid #21262d;border-radius:6px;overflow:hidden}
+.table-wrap{background:#161b22;border:1px solid #21262d;border-radius:6px;overflow:hidden;margin-bottom:16px}
 .data-table{width:100%;border-collapse:collapse;font-size:12px}
 .data-table th{background:#0d1117;color:#6e7681;padding:8px 12px;text-align:left;font-weight:500;font-size:11px;border-bottom:1px solid #21262d;white-space:nowrap;letter-spacing:0.04em}
 .data-table th.num{text-align:right}
@@ -73,6 +75,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .op-append{background:#3fb950}
 .op-overwrite{background:#d29922}
 .op-delete{background:#f85149}
+.op-replace{background:#a371f7}
 .info-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
 .info-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:12px 14px}
 .info-rows table{width:100%;font-size:12px;border-collapse:collapse}
@@ -81,18 +84,115 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .info-rows td:last-child{color:#c9d1d9;word-break:break-all}
 .partition-bar-wrap{display:flex;align-items:center;gap:8px}
 .partition-bar{height:6px;background:#10b981;border-radius:2px;min-width:2px}
+/* Health score components */
+.health-grid{display:grid;grid-template-columns:240px 1fr;gap:12px;margin-bottom:16px}
+.score-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.score-num{font-size:46px;font-weight:600;color:#3fb950;font-variant-numeric:tabular-nums;line-height:1}
+.score-num.warn{color:#d29922}
+.score-num.bad{color:#f85149}
+.score-grade{font-size:12px;color:#8b949e;letter-spacing:0.08em;text-transform:uppercase}
+.score-trend{font-size:11px;color:#6e7681;font-family:'SFMono-Regular',Consolas,monospace}
+.components-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:14px 16px}
+.component-row{display:grid;grid-template-columns:140px 1fr 60px 60px;gap:10px;align-items:center;padding:6px 0;font-size:12px;border-bottom:1px solid #1c2128}
+.component-row:last-child{border-bottom:none}
+.component-name{color:#c9d1d9}
+.component-bar-wrap{height:6px;background:#0d1117;border-radius:3px;overflow:hidden}
+.component-bar{height:100%;border-radius:3px}
+.bar-good{background:#3fb950}
+.bar-warn{background:#d29922}
+.bar-bad{background:#f85149}
+.component-value{font-family:'SFMono-Regular',Consolas,monospace;color:#8b949e;text-align:right;font-size:11px}
+.component-weight{font-family:'SFMono-Regular',Consolas,monospace;color:#484f58;text-align:right;font-size:10px}
+/* Sparkline trend */
+.spark-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:14px 16px}
+.spark-row{display:flex;align-items:center;gap:14px;font-size:12px;padding:6px 0;border-bottom:1px solid #1c2128}
+.spark-row:last-child{border-bottom:none}
+.spark-label{width:140px;color:#c9d1d9}
+.spark-svg{flex:1;height:30px}
+.spark-cur{font-family:'SFMono-Regular',Consolas,monospace;color:#8b949e;width:80px;text-align:right;font-size:11px}
+/* Timeline */
+.timeline-wrap{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:16px}
+.timeline-axis{position:relative;height:36px;border-bottom:1px solid #21262d;margin-bottom:8px}
+.timeline-tick{position:absolute;top:0;height:100%;border-left:1px dashed #21262d;font-size:10px;color:#484f58;padding-left:4px;padding-top:18px}
+.timeline-row{display:grid;grid-template-columns:120px 1fr;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #1c2128;min-height:28px}
+.timeline-row:last-child{border-bottom:none}
+.timeline-day{font-family:'SFMono-Regular',Consolas,monospace;font-size:11px;color:#6e7681}
+.timeline-track{position:relative;height:20px}
+.timeline-evt{position:absolute;top:50%;transform:translateY(-50%);width:14px;height:14px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;border:2px solid #161b22}
+.timeline-evt.append{background:#3fb950}
+.timeline-evt.overwrite{background:#d29922}
+.timeline-evt.delete{background:#f85149}
+.timeline-evt.replace{background:#a371f7}
+.timeline-evt:hover{transform:translateY(-50%) scale(1.3);z-index:10}
+.legend{display:flex;gap:14px;font-size:11px;color:#6e7681;margin-top:10px}
+.legend-item{display:flex;align-items:center;gap:5px}
+/* Storage view */
+.storage-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
+.storage-bar-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:14px 16px}
+.storage-bar-title{font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px}
+.storage-stack{display:flex;height:24px;border-radius:4px;overflow:hidden;background:#0d1117;margin-bottom:8px}
+.storage-seg{height:100%;display:flex;align-items:center;justify-content:center;font-size:10px;color:#0d1117;font-weight:600}
+.seg-current{background:#3fb950}
+.seg-retention{background:#1f6feb}
+.seg-orphan{background:#484f58}
+.storage-legend-row{display:flex;justify-content:space-between;font-size:11px;color:#8b949e;padding:3px 0}
+.storage-legend-row .dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.storage-cost{font-size:13px;color:#e6edf3;font-family:'SFMono-Regular',Consolas,monospace}
+/* Schema evolution diff */
+.diff-row{display:grid;grid-template-columns:90px 100px 1fr 1fr;gap:10px;padding:8px 12px;border-bottom:1px solid #1c2128;font-size:12px;align-items:center}
+.diff-row:last-child{border-bottom:none}
+.diff-snap{font-family:'SFMono-Regular',Consolas,monospace;color:#6e7681;font-size:11px}
+.diff-add{color:#3fb950}
+.diff-drop{color:#f85149}
+.diff-rename{color:#a371f7}
+.diff-type{color:#d29922}
+.diff-from{color:#6e7681;font-family:'SFMono-Regular',Consolas,monospace;font-size:11px}
+.diff-to{color:#c9d1d9;font-family:'SFMono-Regular',Consolas,monospace;font-size:11px}
+.diff-arrow{color:#484f58;margin:0 6px}
+/* Streaming card */
+.stream-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:14px 16px;margin-bottom:16px}
+.stream-flow{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:14px 0;flex-wrap:wrap}
+.stream-node{flex:1;min-width:160px;background:#0d1117;border:1px solid #30363d;border-radius:5px;padding:10px 12px}
+.stream-node-label{font-size:10px;color:#484f58;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:4px}
+.stream-node-name{font-family:'SFMono-Regular',Consolas,monospace;color:#e6edf3;font-size:12px;margin-bottom:6px}
+.stream-node-meta{font-size:11px;color:#8b949e}
+.stream-node.kpow{border-color:#1f6feb}
+.stream-node.flex{border-color:#a371f7}
+.stream-node.lake{border-color:#10b981}
+.stream-arrow{color:#484f58;font-size:18px;flex-shrink:0}
+.stream-link{color:#58a6ff;font-size:11px;cursor:pointer}
+.stream-link:hover{text-decoration:underline}
+/* Fleet view */
+.health-cell{display:flex;align-items:center;gap:8px}
+.health-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.h-good{background:#3fb950}
+.h-warn{background:#d29922}
+.h-bad{background:#f85149}
+.score-mini{font-family:'SFMono-Regular',Consolas,monospace;font-size:11px;color:#c9d1d9;min-width:34px}
+.debt-bar-wrap{display:flex;align-items:center;gap:6px}
+.debt-bar{height:6px;background:#f85149;border-radius:2px;min-width:2px}
+.view-switch{display:flex;background:#0d1117;border:1px solid #21262d;border-radius:5px;padding:2px}
+.view-switch button{background:transparent;border:none;color:#6e7681;padding:4px 10px;font-size:12px;cursor:pointer;border-radius:3px}
+.view-switch button.active{background:#21262d;color:#c9d1d9}
 </style>
 
 <div class="app">
   <div class="sidebar">
     <div class="sidebar-logo">
       <div class="logo-mark"><svg viewBox="0 0 14 14"><path d="M2 7L6 3L10 7L6 11z"/></svg></div>
-      <span class="logo-text">Lakehouse</span>
+      <span class="logo-text">LakeView</span>
       <span class="logo-version">v1.0</span>
     </div>
     <div class="nav-section">
+      <div class="nav-label">fleet</div>
+      <div class="nav-item" id="nav-fleet" onclick="showFleet()">
+        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 3a1 1 0 011-1h10a1 1 0 011 1v3H2V3zm0 4h12v6a1 1 0 01-1 1H3a1 1 0 01-1-1V7zm2 2v3h3V9H4zm5 0v3h3V9H9z"/></svg>
+        Fleet overview
+      </div>
+    </div>
+    <div class="nav-section">
       <div class="nav-label">catalogs</div>
-      <div class="nav-item active" onclick="selectNav(this)">
+      <div class="nav-item" onclick="selectNav(this)">
         <svg viewBox="0 0 16 16" fill="currentColor"><path d="M1 2.5A1.5 1.5 0 012.5 1h3A1.5 1.5 0 017 2.5v3A1.5 1.5 0 015.5 7h-3A1.5 1.5 0 011 5.5v-3zm8 0A1.5 1.5 0 0110.5 1h3A1.5 1.5 0 0115 2.5v3A1.5 1.5 0 0113.5 7h-3A1.5 1.5 0 019 5.5v-3zm-8 8A1.5 1.5 0 012.5 9h3A1.5 1.5 0 017 10.5v3A1.5 1.5 0 015.5 15h-3A1.5 1.5 0 011 13.5v-3zm8 0A1.5 1.5 0 0110.5 9h3A1.5 1.5 0 0115 10.5v3A1.5 1.5 0 0113.5 15h-3A1.5 1.5 0 019 13.5v-3z"/></svg>
         All catalogs
       </div>
@@ -129,206 +229,484 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
   </div>
 
   <div class="main">
-    <div class="topbar">
-      <div class="breadcrumb">
-        <a>hive-prod</a>
-        <span class="sep">/</span>
-        <a>analytics</a>
-        <span class="sep">/</span>
-        <span class="cur">orders_daily</span>
+
+    <!-- ============= FLEET OVERVIEW ============= -->
+    <div id="view-fleet" style="display:none;flex:1;flex-direction:column;overflow:hidden">
+      <div class="topbar">
+        <div class="breadcrumb">
+          <span class="cur">Fleet overview</span>
+          <span class="sep">/</span>
+          <a>3 catalogs</a>
+          <span class="sep">/</span>
+          <a>87 tables</a>
+        </div>
+        <div class="topbar-right">
+          <div class="view-switch">
+            <button class="active">All</button>
+            <button>Needs attention</button>
+            <button>Healthy</button>
+          </div>
+          <button class="btn">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3a5 5 0 100 10A5 5 0 008 3zm-6 5a6 6 0 1112 0A6 6 0 012 8z"/></svg>
+            Sync now
+          </button>
+        </div>
       </div>
-      <div class="topbar-right">
-        <button class="btn">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3a5 5 0 100 10A5 5 0 008 3zm-6 5a6 6 0 1112 0A6 6 0 012 8z"/><path d="M10.5 6.5a.5.5 0 00-.5-.5h-4a.5.5 0 000 1h4a.5.5 0 00.5-.5z"/></svg>
-          Sync now
-        </button>
-        <button class="btn btn-teal">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2h6a2 2 0 002-2V5a2 2 0 00-2-2H5z"/></svg>
-          Query table
-        </button>
+
+      <div class="content">
+        <div class="page-header">
+          <div>
+            <div class="page-title">Fleet overview</div>
+            <div class="page-subtitle">3 catalogs &nbsp;·&nbsp; 87 tables &nbsp;·&nbsp; 14.8 TB referenced</div>
+          </div>
+        </div>
+
+        <div class="stats-row">
+          <div class="stat-card">
+            <div class="stat-label">tables</div>
+            <div class="stat-value">87</div>
+            <div class="stat-sub">12 added this week</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">fleet health</div>
+            <div class="stat-value" style="color:#d29922">73<span style="font-size:13px;color:#484f58">/100</span></div>
+            <div class="stat-sub">9 below 60</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">total referenced</div>
+            <div class="stat-value">14.8 TB</div>
+            <div class="stat-sub">8.2 TB current snapshot</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">debt items</div>
+            <div class="stat-value" style="color:#f85149">42</div>
+            <div class="stat-sub">17 critical</div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <div class="section-head">
+            <span class="section-head-title">Maintenance debt - ranked across fleet</span>
+            <input class="search-box" placeholder="Filter tables...">
+          </div>
+          <table class="data-table" id="debt-table">
+            <thead>
+              <tr>
+                <th>table</th>
+                <th>health</th>
+                <th>primary issue</th>
+                <th class="num">small files</th>
+                <th class="num">snapshots</th>
+                <th class="num">delete files %</th>
+                <th class="num">debt score</th>
+                <th style="width:140px">debt</th>
+              </tr>
+            </thead>
+            <tbody id="debt-body"></tbody>
+          </table>
+        </div>
       </div>
     </div>
 
-    <div class="content">
-      <div class="page-header">
-        <div>
-          <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-            <span class="page-title">orders_daily</span>
-            <span class="badge badge-green">healthy</span>
-            <span class="badge badge-blue">v2</span>
-          </div>
-          <div class="page-subtitle">analytics.orders_daily &nbsp;·&nbsp; s3://datalake-prod/warehouse/analytics/orders_daily/</div>
+    <!-- ============= TABLE DETAIL ============= -->
+    <div id="view-table" style="flex:1;display:flex;flex-direction:column;overflow:hidden">
+      <div class="topbar">
+        <div class="breadcrumb">
+          <a onclick="showFleet()">fleet</a>
+          <span class="sep">/</span>
+          <a>hive-prod</a>
+          <span class="sep">/</span>
+          <a>analytics</a>
+          <span class="sep">/</span>
+          <span class="cur">orders_daily</span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 3a5 5 0 100 10A5 5 0 008 3zm-6 5a6 6 0 1112 0A6 6 0 012 8z"/></svg>
+            Sync now
+          </button>
+          <button class="btn btn-teal">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2h6a2 2 0 002-2V5a2 2 0 00-2-2H5z"/></svg>
+            Query table
+          </button>
         </div>
       </div>
 
-      <div class="stats-row">
-        <div class="stat-card">
-          <div class="stat-label">snapshots</div>
-          <div class="stat-value">2,847</div>
-          <div class="stat-sub">+3 last 30s</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">data files</div>
-          <div class="stat-value">14,392</div>
-          <div class="stat-sub">~1.2 TB total</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">last operation</div>
-          <div class="stat-value" style="font-size:15px;padding-top:2px"><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></div>
-          <div class="stat-sub">2 min ago</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">schema fields</div>
-          <div class="stat-value">18</div>
-          <div class="stat-sub">4 identity partitions</div>
-        </div>
-      </div>
-
-      <div class="tabs">
-        <div class="tab active" onclick="switchTab('schema',this)">Schema</div>
-        <div class="tab" onclick="switchTab('partitions',this)">Partitions</div>
-        <div class="tab" onclick="switchTab('snapshots',this)">Snapshots</div>
-        <div class="tab" onclick="switchTab('info',this)">Table info</div>
-      </div>
-
-      <div id="tab-schema" class="panel active">
-        <div class="table-wrap">
-          <div class="section-head">
-            <span class="section-head-title">18 fields &nbsp;·&nbsp; schema id 4</span>
-            <input class="search-box" placeholder="Filter fields..." oninput="filterSchema(this.value)">
-          </div>
-          <table class="data-table" id="schema-table">
-            <thead>
-              <tr>
-                <th style="width:40px" class="num">#</th>
-                <th>field name</th>
-                <th>type</th>
-                <th>required</th>
-                <th>doc</th>
-              </tr>
-            </thead>
-            <tbody id="schema-body">
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div id="tab-partitions" class="panel">
-        <div class="table-wrap">
-          <div class="section-head">
-            <span class="section-head-title">partition summary &nbsp;·&nbsp; identity on event_date</span>
-          </div>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>partition value</th>
-                <th class="num">files</th>
-                <th class="num">records</th>
-                <th class="num">size</th>
-                <th style="width:160px">relative size</th>
-                <th>last modified</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td class="mono">2025-01-14</td><td class="num">842</td><td class="num">91,204,883</td><td class="num">127.4 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:120px"></div></div></td><td class="mono">2025-01-14 23:58</td></tr>
-              <tr><td class="mono">2025-01-13</td><td class="num">791</td><td class="num">88,301,445</td><td class="num">119.2 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:113px"></div></div></td><td class="mono">2025-01-13 23:59</td></tr>
-              <tr><td class="mono">2025-01-12</td><td class="num">803</td><td class="num">89,100,211</td><td class="num">121.7 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:115px"></div></div></td><td class="mono">2025-01-12 23:57</td></tr>
-              <tr><td class="mono">2025-01-11</td><td class="num">776</td><td class="num">85,933,007</td><td class="num">115.0 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:108px"></div></div></td><td class="mono">2025-01-11 23:58</td></tr>
-              <tr><td class="mono">2025-01-10</td><td class="num">819</td><td class="num">90,012,300</td><td class="num">124.3 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:117px"></div></div></td><td class="mono">2025-01-10 23:55</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div id="tab-snapshots" class="panel">
-        <div class="table-wrap">
-          <div class="section-head">
-            <span class="section-head-title">2,847 snapshots &nbsp;·&nbsp; current: <span class="mono">8827491023</span></span>
-          </div>
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>snapshot id</th>
-                <th>operation</th>
-                <th class="num">added files</th>
-                <th class="num">deleted files</th>
-                <th class="num">added records</th>
-                <th>committed at</th>
-                <th>parent</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td class="mono" style="color:#10b981">8827491023 <span class="badge badge-green" style="font-size:10px;padding:1px 5px">current</span></td>
-                <td><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></td>
-                <td class="num">842</td><td class="num">0</td><td class="num">91,204,883</td>
-                <td class="mono">2025-01-14 23:58:02</td>
-                <td class="mono">7714302918</td>
-              </tr>
-              <tr>
-                <td class="mono">7714302918</td>
-                <td><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></td>
-                <td class="num">791</td><td class="num">0</td><td class="num">88,301,445</td>
-                <td class="mono">2025-01-13 23:59:14</td>
-                <td class="mono">6603810044</td>
-              </tr>
-              <tr>
-                <td class="mono">6603810044</td>
-                <td><span class="snapshot-row-op"><span class="op-dot op-overwrite"></span>overwrite</span></td>
-                <td class="num">14</td><td class="num">8</td><td class="num">2,301,002</td>
-                <td class="mono">2025-01-13 12:14:33</td>
-                <td class="mono">5501928374</td>
-              </tr>
-              <tr>
-                <td class="mono">5501928374</td>
-                <td><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></td>
-                <td class="num">803</td><td class="num">0</td><td class="num">89,100,211</td>
-                <td class="mono">2025-01-12 23:57:49</td>
-                <td class="mono">4490381920</td>
-              </tr>
-              <tr>
-                <td class="mono">4490381920</td>
-                <td><span class="snapshot-row-op"><span class="op-dot op-delete"></span>delete</span></td>
-                <td class="num">0</td><td class="num">23</td><td class="num">-3,104,000</td>
-                <td class="mono">2025-01-12 11:02:10</td>
-                <td class="mono">3381920841</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div id="tab-info" class="panel">
-        <div class="info-grid">
-          <div class="info-card">
-            <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Table metadata</div>
-            <div class="info-rows"><table>
-              <tr><td>Table UUID</td><td class="mono">f4d2-8b3a-...</td></tr>
-              <tr><td>Format version</td><td><span class="badge badge-blue">v2</span></td></tr>
-              <tr><td>Location</td><td class="mono" style="font-size:10px">s3://datalake-prod/warehouse/...</td></tr>
-              <tr><td>Current snapshot</td><td class="mono">8827491023</td></tr>
-              <tr><td>Sort order</td><td class="mono">order_id ASC NULLS LAST</td></tr>
-              <tr><td>Catalog type</td><td><span class="badge badge-gray">hive</span></td></tr>
-            </table></div>
-          </div>
-          <div class="info-card">
-            <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Scheduler sync</div>
-            <div class="info-rows"><table>
-              <tr><td>Last full sync</td><td class="mono">2025-01-14 23:59:42</td></tr>
-              <tr><td>Next sync in</td><td><span id="countdown" class="mono" style="color:#10b981">18s</span></td></tr>
-              <tr><td>Sync interval</td><td class="mono">30s (Quartz)</td></tr>
-              <tr><td>Sync job status</td><td><span class="badge badge-green">running</span></td></tr>
-              <tr><td>Snapshots cached</td><td class="mono">2,847</td></tr>
-              <tr><td>Cache age</td><td class="mono">12s</td></tr>
-            </table></div>
+      <div class="content">
+        <div class="page-header">
+          <div style="flex:1">
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+              <span class="page-title">orders_daily</span>
+              <span class="badge badge-amber" id="header-score-badge">health 72/100</span>
+              <span class="badge badge-blue">v2</span>
+              <span class="badge badge-violet">streaming</span>
+            </div>
+            <div class="page-subtitle">analytics.orders_daily &nbsp;·&nbsp; s3://datalake-prod/warehouse/analytics/orders_daily/</div>
           </div>
         </div>
+
+        <div class="stats-row">
+          <div class="stat-card">
+            <div class="stat-label">snapshots</div>
+            <div class="stat-value">2,847</div>
+            <div class="stat-sub">+3 last 30s</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">data files</div>
+            <div class="stat-value">14,392</div>
+            <div class="stat-sub">3,201 small (~33MB)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">last operation</div>
+            <div class="stat-value" style="font-size:15px;padding-top:2px"><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></div>
+            <div class="stat-sub">2 min ago</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">schema fields</div>
+            <div class="stat-value">18</div>
+            <div class="stat-sub">4 changes last 30d</div>
+          </div>
+        </div>
+
+        <div class="tabs">
+          <div class="tab active" onclick="switchTab('health',this)">Health</div>
+          <div class="tab" onclick="switchTab('storage',this)">Storage</div>
+          <div class="tab" onclick="switchTab('timeline',this)">Timeline</div>
+          <div class="tab" onclick="switchTab('schema',this)">Schema</div>
+          <div class="tab" onclick="switchTab('schema-evolution',this)">Schema evolution</div>
+          <div class="tab" onclick="switchTab('partitions',this)">Partitions</div>
+          <div class="tab" onclick="switchTab('snapshots',this)">Snapshots</div>
+          <div class="tab" onclick="switchTab('streaming',this)">Streaming</div>
+          <div class="tab" onclick="switchTab('info',this)">Table info</div>
+        </div>
+
+        <!-- HEALTH TAB (PRD view 1) -->
+        <div id="tab-health" class="panel active">
+          <div class="health-grid">
+            <div class="score-card">
+              <div class="score-num warn">72</div>
+              <div class="score-grade">/ 100 - C+</div>
+              <div class="score-trend">7d: 78 -> 72</div>
+            </div>
+            <div class="components-card">
+              <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">Component breakdown</div>
+              <div id="component-rows"></div>
+              <div style="font-size:10px;color:#484f58;margin-top:8px">weighted average; component scores 0-100</div>
+            </div>
+          </div>
+
+          <div class="spark-card">
+            <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">30-day trends</div>
+            <div id="spark-rows"></div>
+          </div>
+        </div>
+
+        <!-- STORAGE TAB (PRD view 3) -->
+        <div id="tab-storage" class="panel">
+          <div class="storage-grid">
+            <div class="storage-bar-card">
+              <div class="storage-bar-title">Time-travel retention cost</div>
+              <div class="storage-stack">
+                <div class="storage-seg seg-current" style="width:55%">8.2 TB</div>
+                <div class="storage-seg seg-retention" style="width:38%">5.6 TB</div>
+                <div class="storage-seg seg-orphan" style="width:7%">1.0 TB</div>
+              </div>
+              <div class="storage-legend-row"><span><span class="dot" style="background:#3fb950"></span>current snapshot</span><span class="storage-cost">8.2 TB - $189/mo</span></div>
+              <div class="storage-legend-row"><span><span class="dot" style="background:#1f6feb"></span>retained (time-travel)</span><span class="storage-cost">5.6 TB - $129/mo</span></div>
+              <div class="storage-legend-row"><span><span class="dot" style="background:#484f58"></span>candidate orphans (v2)</span><span class="storage-cost">1.0 TB - $23/mo</span></div>
+              <div style="font-size:10px;color:#484f58;margin-top:8px">retention horizon: 30 days &nbsp;·&nbsp; expire-snapshots would reclaim 5.6 TB</div>
+            </div>
+
+            <div class="storage-bar-card">
+              <div class="storage-bar-title">File format / compression</div>
+              <div class="storage-stack">
+                <div class="storage-seg" style="background:#3fb950;width:88%">parquet/zstd 88%</div>
+                <div class="storage-seg" style="background:#1f6feb;width:9%">parquet/snappy</div>
+                <div class="storage-seg" style="background:#d29922;width:3%">orc</div>
+              </div>
+              <div class="storage-legend-row"><span><span class="dot" style="background:#3fb950"></span>parquet/zstd</span><span class="storage-cost">12,668 files - 7.2 TB</span></div>
+              <div class="storage-legend-row"><span><span class="dot" style="background:#1f6feb"></span>parquet/snappy</span><span class="storage-cost">1,295 files - 738 GB</span></div>
+              <div class="storage-legend-row"><span><span class="dot" style="background:#d29922"></span>orc (legacy)</span><span class="storage-cost">429 files - 246 GB</span></div>
+              <div style="font-size:10px;color:#484f58;margin-top:8px">migrate orc -> parquet/zstd to save ~36%</div>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <div class="section-head">
+              <span class="section-head-title">Per-partition cost attribution</span>
+              <span class="mono" style="color:#484f58">storage class: STANDARD &nbsp;·&nbsp; $23/TB/mo</span>
+            </div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>partition value</th>
+                  <th class="num">files</th>
+                  <th class="num">current bytes</th>
+                  <th class="num">retained bytes</th>
+                  <th class="num">monthly cost</th>
+                  <th style="width:160px">share of fleet</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono">2025-01-14</td><td class="num">842</td><td class="num">127.4 GB</td><td class="num">127.4 GB</td><td class="num">$2.93</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:124px"></div></div></td></tr>
+                <tr><td class="mono">2025-01-13</td><td class="num">791</td><td class="num">119.2 GB</td><td class="num">142.8 GB</td><td class="num">$3.28</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:138px"></div></div></td></tr>
+                <tr><td class="mono">2025-01-12</td><td class="num">803</td><td class="num">121.7 GB</td><td class="num">186.4 GB</td><td class="num">$4.29</td><td><div class="partition-bar-wrap" ><div class="partition-bar" style="width:178px;background:#d29922"></div></div></td></tr>
+                <tr><td class="mono">2025-01-11</td><td class="num">776</td><td class="num">115.0 GB</td><td class="num">115.0 GB</td><td class="num">$2.65</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:111px"></div></div></td></tr>
+                <tr><td class="mono">2025-01-10</td><td class="num">819</td><td class="num">124.3 GB</td><td class="num">181.7 GB</td><td class="num">$4.18</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:174px;background:#d29922"></div></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TIMELINE TAB (PRD view 2) -->
+        <div id="tab-timeline" class="panel">
+          <div class="timeline-wrap">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+              <div>
+                <div style="font-size:13px;color:#e6edf3;font-weight:500">What happened over the weekend</div>
+                <div style="font-size:11px;color:#6e7681;margin-top:2px">last 7 days &nbsp;·&nbsp; 64 commits &nbsp;·&nbsp; engines: spark, flink, trino</div>
+              </div>
+              <div class="view-switch">
+                <button class="active">7d</button>
+                <button>30d</button>
+                <button>90d</button>
+              </div>
+            </div>
+
+            <div class="timeline-axis">
+              <div class="timeline-tick" style="left:0%">Mon 08</div>
+              <div class="timeline-tick" style="left:14.3%">Tue 09</div>
+              <div class="timeline-tick" style="left:28.6%">Wed 10</div>
+              <div class="timeline-tick" style="left:42.9%">Thu 11</div>
+              <div class="timeline-tick" style="left:57.1%">Fri 12</div>
+              <div class="timeline-tick" style="left:71.4%">Sat 13</div>
+              <div class="timeline-tick" style="left:85.7%">Sun 14</div>
+            </div>
+
+            <div id="timeline-rows"></div>
+
+            <div class="legend">
+              <div class="legend-item"><span class="op-dot op-append"></span> append</div>
+              <div class="legend-item"><span class="op-dot op-overwrite"></span> overwrite</div>
+              <div class="legend-item"><span class="op-dot op-delete"></span> delete</div>
+              <div class="legend-item"><span class="op-dot op-replace"></span> replace</div>
+              <div class="legend-item" style="margin-left:auto">hover for details</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SCHEMA TAB (current state) -->
+        <div id="tab-schema" class="panel">
+          <div class="table-wrap">
+            <div class="section-head">
+              <span class="section-head-title">18 fields - schema id 4 (current)</span>
+              <input class="search-box" placeholder="Filter fields..." oninput="filterSchema(this.value)">
+            </div>
+            <table class="data-table" id="schema-table">
+              <thead>
+                <tr>
+                  <th style="width:40px" class="num">#</th>
+                  <th>field name</th>
+                  <th>type</th>
+                  <th>required</th>
+                  <th>doc</th>
+                </tr>
+              </thead>
+              <tbody id="schema-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- SCHEMA EVOLUTION TAB (PRD view 5) -->
+        <div id="tab-schema-evolution" class="panel">
+          <div class="table-wrap">
+            <div class="section-head">
+              <span class="section-head-title">Schema evolution - tracked via stable column IDs</span>
+              <span class="mono" style="color:#484f58">4 schemas - 17 changes</span>
+            </div>
+            <div id="diff-rows"></div>
+          </div>
+          <div style="font-size:11px;color:#6e7681;margin-top:8px">renames detected by stable column ID across schema versions; type changes flagged when stored type differs</div>
+        </div>
+
+        <!-- PARTITIONS TAB -->
+        <div id="tab-partitions" class="panel">
+          <div class="table-wrap">
+            <div class="section-head">
+              <span class="section-head-title">partition summary - identity on event_date</span>
+            </div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>partition value</th>
+                  <th class="num">files</th>
+                  <th class="num">records</th>
+                  <th class="num">size</th>
+                  <th style="width:160px">relative size</th>
+                  <th>last modified</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono">2025-01-14</td><td class="num">842</td><td class="num">91,204,883</td><td class="num">127.4 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:120px"></div></div></td><td class="mono">2025-01-14 23:58</td></tr>
+                <tr><td class="mono">2025-01-13</td><td class="num">791</td><td class="num">88,301,445</td><td class="num">119.2 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:113px"></div></div></td><td class="mono">2025-01-13 23:59</td></tr>
+                <tr><td class="mono">2025-01-12</td><td class="num">803</td><td class="num">89,100,211</td><td class="num">121.7 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:115px"></div></div></td><td class="mono">2025-01-12 23:57</td></tr>
+                <tr><td class="mono">2025-01-11</td><td class="num">776</td><td class="num">85,933,007</td><td class="num">115.0 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:108px"></div></div></td><td class="mono">2025-01-11 23:58</td></tr>
+                <tr><td class="mono">2025-01-10</td><td class="num">819</td><td class="num">90,012,300</td><td class="num">124.3 GB</td><td><div class="partition-bar-wrap"><div class="partition-bar" style="width:117px"></div></div></td><td class="mono">2025-01-10 23:55</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- SNAPSHOTS TAB (flat list) -->
+        <div id="tab-snapshots" class="panel">
+          <div class="table-wrap">
+            <div class="section-head">
+              <span class="section-head-title">2,847 snapshots - current: <span class="mono">8827491023</span></span>
+            </div>
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>snapshot id</th>
+                  <th>operation</th>
+                  <th class="num">added files</th>
+                  <th class="num">deleted files</th>
+                  <th class="num">added records</th>
+                  <th>committed at</th>
+                  <th>parent</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="mono" style="color:#10b981">8827491023 <span class="badge badge-green" style="font-size:10px;padding:1px 5px">current</span></td>
+                  <td><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></td>
+                  <td class="num">842</td><td class="num">0</td><td class="num">91,204,883</td>
+                  <td class="mono">2025-01-14 23:58:02</td>
+                  <td class="mono">7714302918</td>
+                </tr>
+                <tr>
+                  <td class="mono">7714302918</td>
+                  <td><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></td>
+                  <td class="num">791</td><td class="num">0</td><td class="num">88,301,445</td>
+                  <td class="mono">2025-01-13 23:59:14</td>
+                  <td class="mono">6603810044</td>
+                </tr>
+                <tr>
+                  <td class="mono">6603810044</td>
+                  <td><span class="snapshot-row-op"><span class="op-dot op-overwrite"></span>overwrite</span></td>
+                  <td class="num">14</td><td class="num">8</td><td class="num">2,301,002</td>
+                  <td class="mono">2025-01-13 12:14:33</td>
+                  <td class="mono">5501928374</td>
+                </tr>
+                <tr>
+                  <td class="mono">5501928374</td>
+                  <td><span class="snapshot-row-op"><span class="op-dot op-append"></span>append</span></td>
+                  <td class="num">803</td><td class="num">0</td><td class="num">89,100,211</td>
+                  <td class="mono">2025-01-12 23:57:49</td>
+                  <td class="mono">4490381920</td>
+                </tr>
+                <tr>
+                  <td class="mono">4490381920</td>
+                  <td><span class="snapshot-row-op"><span class="op-dot op-delete"></span>delete</span></td>
+                  <td class="num">0</td><td class="num">23</td><td class="num">-3,104,000</td>
+                  <td class="mono">2025-01-12 11:02:10</td>
+                  <td class="mono">3381920841</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- STREAMING TAB (Kpow / Flex correlation) -->
+        <div id="tab-streaming" class="panel">
+          <div class="stream-card">
+            <div style="font-size:13px;color:#e6edf3;font-weight:500;margin-bottom:4px">Upstream streaming context</div>
+            <div style="font-size:11px;color:#6e7681">discovered via Kpow (Kafka) and Flex (Flink) APIs; refreshed when co-deployed</div>
+            <div class="stream-flow">
+              <div class="stream-node kpow">
+                <div class="stream-node-label">Kafka topic (Kpow)</div>
+                <div class="stream-node-name">orders.events.v2</div>
+                <div class="stream-node-meta">prod-cluster-01 - 24 partitions</div>
+                <div class="stream-node-meta">~12.4k msg/s - lag 240ms</div>
+                <div style="margin-top:6px"><span class="stream-link">open in Kpow</span></div>
+              </div>
+              <div class="stream-arrow">-&gt;</div>
+              <div class="stream-node flex">
+                <div class="stream-node-label">Flink job (Flex)</div>
+                <div class="stream-node-name">orders-iceberg-sink</div>
+                <div class="stream-node-meta">parallelism 8 - checkpointing OK</div>
+                <div class="stream-node-meta">last checkpoint 14s ago</div>
+                <div style="margin-top:6px"><span class="stream-link">open in Flex</span></div>
+              </div>
+              <div class="stream-arrow">-&gt;</div>
+              <div class="stream-node lake">
+                <div class="stream-node-label">Iceberg table</div>
+                <div class="stream-node-name">analytics.orders_daily</div>
+                <div class="stream-node-meta">commit cadence: ~30s</div>
+                <div class="stream-node-meta">writer: flink-iceberg-1.5.0</div>
+              </div>
+            </div>
+            <div style="font-size:11px;color:#484f58;margin-top:6px">Bidirectional: Kpow shows this table as a sink for orders.events.v2 - Flex links the writer job here.</div>
+          </div>
+
+          <div class="info-grid">
+            <div class="info-card">
+              <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Commit attribution (last 24h)</div>
+              <div class="info-rows"><table>
+                <tr><td>Commits from Flink</td><td class="mono">418 (97.4%)</td></tr>
+                <tr><td>Commits from Spark</td><td class="mono">9 (2.1%)</td></tr>
+                <tr><td>Commits from Trino</td><td class="mono">2 (0.5%)</td></tr>
+                <tr><td>Mean commit interval</td><td class="mono">29.4s</td></tr>
+                <tr><td>p99 commit interval</td><td class="mono">62s</td></tr>
+              </table></div>
+            </div>
+            <div class="info-card">
+              <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Streaming health signals</div>
+              <div class="info-rows"><table>
+                <tr><td>Source lag (Kpow)</td><td><span class="badge badge-green">240ms</span></td></tr>
+                <tr><td>Sink backlog</td><td><span class="badge badge-green">none</span></td></tr>
+                <tr><td>Schema drift on writer</td><td><span class="badge badge-amber">1 pending add</span></td></tr>
+                <tr><td>Checkpoint failures (24h)</td><td class="mono">0</td></tr>
+                <tr><td>Reporter (MetricsReporter v2)</td><td><span class="badge badge-blue">configured</span></td></tr>
+              </table></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TABLE INFO TAB -->
+        <div id="tab-info" class="panel">
+          <div class="info-grid">
+            <div class="info-card">
+              <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Table metadata</div>
+              <div class="info-rows"><table>
+                <tr><td>Table UUID</td><td class="mono">f4d2-8b3a-...</td></tr>
+                <tr><td>Format version</td><td><span class="badge badge-blue">v2</span></td></tr>
+                <tr><td>Location</td><td class="mono" style="font-size:10px">s3://datalake-prod/warehouse/...</td></tr>
+                <tr><td>Current snapshot</td><td class="mono">8827491023</td></tr>
+                <tr><td>Sort order</td><td class="mono">order_id ASC NULLS LAST</td></tr>
+                <tr><td>Catalog type</td><td><span class="badge badge-gray">hive</span></td></tr>
+              </table></div>
+            </div>
+            <div class="info-card">
+              <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Scheduler sync</div>
+              <div class="info-rows"><table>
+                <tr><td>Last full sync</td><td class="mono">2025-01-14 23:59:42</td></tr>
+                <tr><td>Next sync in</td><td><span id="countdown" class="mono" style="color:#10b981">18s</span></td></tr>
+                <tr><td>Sync interval</td><td class="mono">30s (Quartz)</td></tr>
+                <tr><td>Sync job status</td><td><span class="badge badge-green">running</span></td></tr>
+                <tr><td>Snapshots cached</td><td class="mono">2,847</td></tr>
+                <tr><td>Cache age</td><td class="mono">12s</td></tr>
+              </table></div>
+            </div>
+          </div>
+        </div>
+
       </div>
     </div>
   </div>
 </div>
 
 <script>
+/* =================== Schema (current) =================== */
 const schemaData=[
   {id:1,name:"order_id",type:"long",req:true,doc:"Primary key"},
   {id:2,name:"event_date",type:"date",req:true,doc:"Partition field"},
@@ -349,7 +727,6 @@ const schemaData=[
   {id:17,name:"tags",type:"list<string>",req:false,doc:"Product tags"},
   {id:18,name:"_row_id",type:"long",req:true,doc:"Internal row id"},
 ];
-
 function renderSchema(rows){
   const tbody=document.getElementById('schema-body');
   tbody.innerHTML=rows.map(r=>`
@@ -362,22 +739,163 @@ function renderSchema(rows){
     </tr>`).join('');
 }
 renderSchema(schemaData);
-
 function filterSchema(q){
   const filt=schemaData.filter(r=>r.name.includes(q)||r.type.includes(q)||r.doc.toLowerCase().includes(q.toLowerCase()));
   renderSchema(filt);
 }
 
+/* =================== Health components (PRD view 1) =================== */
+const components=[
+  {name:"Small files",   score:54, weight:0.25, value:"3,201 / 14,392 (22%)", grade:"warn"},
+  {name:"Snapshot bloat",score:62, weight:0.20, value:"2,847 retained, 30d horizon", grade:"warn"},
+  {name:"Manifest bloat",score:81, weight:0.15, value:"avg 412 files/manifest", grade:"good"},
+  {name:"Delete files",  score:88, weight:0.15, value:"3.2% delete-to-data ratio", grade:"good"},
+  {name:"Stats freshness",score:74,weight:0.15, value:"NDV stale on 4 cols", grade:"warn"},
+  {name:"Partition skew",score:91, weight:0.10, value:"max/median bytes 1.4x", grade:"good"},
+];
+function renderComponents(){
+  const host=document.getElementById('component-rows');
+  host.innerHTML=components.map(c=>`
+    <div class="component-row">
+      <div class="component-name">${c.name}</div>
+      <div class="component-bar-wrap"><div class="component-bar bar-${c.grade}" style="width:${c.score}%"></div></div>
+      <div class="component-value">${c.score}</div>
+      <div class="component-weight">${'\u00d7'}${c.weight.toFixed(2)}</div>
+    </div>`).join('') +
+    `<div class="component-row" style="font-weight:500;border-top:1px solid #21262d;padding-top:10px;margin-top:4px">
+      <div class="component-name" style="color:#e6edf3">Composite (weighted)</div>
+      <div class="component-bar-wrap"><div class="component-bar bar-warn" style="width:72%"></div></div>
+      <div class="component-value" style="color:#d29922">72</div>
+      <div class="component-weight">${'\u00d7'}1.00</div>
+    </div>`;
+}
+renderComponents();
+
+/* =================== Sparklines (30d trends) =================== */
+const sparks=[
+  {label:"Health score",   pts:[78,79,77,76,76,75,75,74,74,73,72,72,73,72,72], cur:"72",  unit:""},
+  {label:"Small files",    pts:[1800,1900,2050,2100,2200,2350,2500,2600,2750,2900,3000,3050,3100,3150,3201], cur:"3,201", unit:""},
+  {label:"Snapshots",      pts:[1900,2000,2100,2200,2300,2400,2500,2580,2640,2700,2750,2790,2820,2835,2847], cur:"2,847", unit:""},
+  {label:"Total bytes",    pts:[12.4,12.8,13.0,13.2,13.4,13.6,13.7,13.8,13.9,14.0,14.1,14.3,14.5,14.7,14.8], cur:"14.8 TB", unit:""},
+];
+function spark(pts){
+  const w=320,h=30,p=2;
+  const min=Math.min(...pts),max=Math.max(...pts),rng=max-min||1;
+  const step=(w-p*2)/(pts.length-1);
+  const d=pts.map((v,i)=>{
+    const x=p+i*step, y=h-p-((v-min)/rng)*(h-p*2);
+    return (i===0?'M':'L')+x.toFixed(1)+' '+y.toFixed(1);
+  }).join(' ');
+  return `<svg class="spark-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    <path d="${d}" fill="none" stroke="#10b981" stroke-width="1.5"/>
+  </svg>`;
+}
+function renderSparks(){
+  document.getElementById('spark-rows').innerHTML=sparks.map(s=>`
+    <div class="spark-row">
+      <div class="spark-label">${s.label}</div>
+      ${spark(s.pts)}
+      <div class="spark-cur">${s.cur}</div>
+    </div>`).join('');
+}
+renderSparks();
+
+/* =================== Timeline events (PRD view 2) =================== */
+const timelineDays=[
+  {day:"Mon 08", events:[{op:"append",pos:18},{op:"append",pos:42},{op:"append",pos:88}]},
+  {day:"Tue 09", events:[{op:"append",pos:25},{op:"overwrite",pos:55},{op:"append",pos:80}]},
+  {day:"Wed 10", events:[{op:"append",pos:30},{op:"delete",pos:62},{op:"append",pos:90}]},
+  {day:"Thu 11", events:[{op:"append",pos:20},{op:"append",pos:48},{op:"append",pos:75}]},
+  {day:"Fri 12", events:[{op:"append",pos:14},{op:"delete",pos:38},{op:"replace",pos:60},{op:"append",pos:85}]},
+  {day:"Sat 13", events:[{op:"append",pos:22},{op:"overwrite",pos:50},{op:"append",pos:78}]},
+  {day:"Sun 14", events:[{op:"append",pos:30},{op:"append",pos:60},{op:"append",pos:92}]},
+];
+function renderTimeline(){
+  document.getElementById('timeline-rows').innerHTML=timelineDays.map(d=>`
+    <div class="timeline-row">
+      <div class="timeline-day">${d.day}</div>
+      <div class="timeline-track">
+        ${d.events.map(e=>`<div class="timeline-evt ${e.op}" style="left:${e.pos}%" title="${e.op} at ${e.pos}%"></div>`).join('')}
+      </div>
+    </div>`).join('');
+}
+renderTimeline();
+
+/* =================== Schema evolution diffs (PRD view 5) =================== */
+const diffs=[
+  {snap:"v4 - 2025-01-13", kind:"add",   field:"warehouse_id",  detail:"int (nullable)",   schema:"id 4"},
+  {snap:"v4 - 2025-01-13", kind:"type",  field:"discount_amount",detail:"decimal(10,2) -> decimal(18,2)", schema:"id 4"},
+  {snap:"v3 - 2025-01-08", kind:"rename",field:"order_total -> total_amount",detail:"column id 5 preserved", schema:"id 3"},
+  {snap:"v3 - 2025-01-08", kind:"add",   field:"channel",       detail:"string (nullable)",schema:"id 3"},
+  {snap:"v2 - 2024-12-19", kind:"drop",  field:"legacy_status_code",detail:"int - removed", schema:"id 2"},
+  {snap:"v2 - 2024-12-19", kind:"add",   field:"tags",          detail:"list<string>",     schema:"id 2"},
+];
+function renderDiffs(){
+  const labelMap={add:"+ added",drop:"- dropped",rename:"~ renamed",type:"= type change"};
+  const cls={add:"diff-add",drop:"diff-drop",rename:"diff-rename",type:"diff-type"};
+  document.getElementById('diff-rows').innerHTML=diffs.map(d=>`
+    <div class="diff-row">
+      <div class="diff-snap">${d.snap}</div>
+      <div class="${cls[d.kind]}">${labelMap[d.kind]}</div>
+      <div class="diff-to">${d.field}</div>
+      <div class="diff-from">${d.detail}</div>
+    </div>`).join('');
+}
+renderDiffs();
+
+/* =================== Fleet debt ranking (PRD view 4) =================== */
+const debtTables=[
+  {tbl:"hive-prod / analytics / events_raw",       health:38,issue:"small files (47%)",   small:"42,108",snaps:"5,212",delp:"0%",  debt:94},
+  {tbl:"glue-analytics / sales / clickstream",     health:44,issue:"snapshot bloat",       small:"8,103", snaps:"12,400",delp:"0%", debt:88},
+  {tbl:"hive-prod / analytics / orders_daily",     health:72,issue:"small files (22%)",   small:"3,201", snaps:"2,847", delp:"3.2%",debt:61},
+  {tbl:"polaris-dev / fraud / scoring_features",   health:58,issue:"delete files (28%)",  small:"612",   snaps:"1,820", delp:"28%", debt:74},
+  {tbl:"glue-analytics / sales / orders_returns",  health:66,issue:"stats stale",          small:"914",   snaps:"940",   delp:"4.1%",debt:52},
+  {tbl:"hive-prod / payments / transactions",      health:81,issue:"manifest bloat",       small:"402",   snaps:"3,150", delp:"1.0%",debt:38},
+  {tbl:"polaris-dev / ml / feature_store",         health:48,issue:"snapshot bloat",       small:"1,808", snaps:"9,402", delp:"6.4%",debt:81},
+  {tbl:"hive-prod / logs / app_events",            health:52,issue:"small files (33%)",   small:"19,402",snaps:"4,180", delp:"0%",  debt:79},
+];
+function gradeFor(s){return s>=75?"h-good":s>=55?"h-warn":"h-bad"}
+function renderDebt(){
+  const tbody=document.getElementById('debt-body');
+  const sorted=[...debtTables].sort((a,b)=>b.debt-a.debt);
+  const max=Math.max(...sorted.map(t=>t.debt));
+  tbody.innerHTML=sorted.map(t=>{
+    const cellW=Math.round(t.debt/max*120);
+    return `<tr onclick="showTable()" style="cursor:pointer">
+      <td class="mono" style="color:#e6edf3">${t.tbl}</td>
+      <td><div class="health-cell"><span class="health-dot ${gradeFor(t.health)}"></span><span class="score-mini">${t.health}/100</span></div></td>
+      <td>${t.issue}</td>
+      <td class="num">${t.small}</td>
+      <td class="num">${t.snaps}</td>
+      <td class="num">${t.delp}</td>
+      <td class="num" style="color:${t.debt>=80?'#f85149':t.debt>=60?'#d29922':'#8b949e'}">${t.debt}</td>
+      <td><div class="debt-bar-wrap"><div class="debt-bar" style="width:${cellW}px;background:${t.debt>=80?'#f85149':t.debt>=60?'#d29922':'#8b949e'}"></div></div></td>
+    </tr>`;
+  }).join('');
+}
+renderDebt();
+
+/* =================== View / tab plumbing =================== */
 function switchTab(id,el){
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   el.classList.add('active');
   document.getElementById('tab-'+id).classList.add('active');
 }
-
 function selectNav(el){
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
   el.classList.add('active');
+}
+function showFleet(){
+  document.getElementById('view-fleet').style.display='flex';
+  document.getElementById('view-table').style.display='none';
+  document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
+  document.getElementById('nav-fleet').classList.add('active');
+}
+function showTable(){
+  document.getElementById('view-fleet').style.display='none';
+  document.getElementById('view-table').style.display='flex';
+  document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
 }
 
 let c=18;
