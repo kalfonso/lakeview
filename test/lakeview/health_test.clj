@@ -79,3 +79,26 @@
         ranked (h/rank-debt tables)]
     (is (= [:b :c :a] (map :table-ref ranked))
         "lowest score appears first")))
+
+(deftest degenerate-zero-does-not-mask-broken-metadata
+  (testing "manifest-count = 0 with non-zero avg is contradictory data, score 0 (was 100)"
+    (let [c (h/manifest-bloat-component {:manifest-count 0 :avg-files-per-manifest 999})]
+      (is (zero? (:score c)))))
+  (testing "current-bytes = 0 with non-zero history is infinite bloat, score 0 (was 100)"
+    (let [c (h/storage-bloat-component {:current-bytes 0 :all-referenced-bytes 1000000000000})]
+      (is (zero? (:score c)))))
+  (testing "truly empty table (both zero) is still 100"
+    (let [c (h/storage-bloat-component {:current-bytes 0 :all-referenced-bytes 0})]
+      (is (= 100 (:score c))))))
+
+(deftest output-ratio-is-bounded
+  (testing "delete-burden displayed ratio caps at 1.0 even when deletes >> data"
+    (let [c (h/delete-burden-component {:data-files 10 :delete-files 1000})]
+      (is (= 1.0 (:ratio c)) "displayed ratio matches the bound used for scoring")
+      (is (zero? (:score c))))))
+
+(deftest negative-inputs-are-clamped
+  (testing "a stray negative count does not produce a negative ratio in the output"
+    (let [c (h/small-files-component {:total-files 100 :small-files -5})]
+      (is (= 0 (:small-files c)))
+      (is (>= (:ratio c) 0.0)))))
