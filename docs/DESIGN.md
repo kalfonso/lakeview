@@ -156,15 +156,15 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 * **Best feature-to-effort ratio for v1.** Metadata views answer the core operational questions: small files, snapshot history, schema evolution, storage size, partition layout, maintenance debt.  
 * **Lowest security review friction.** "We run SELECT queries against metadata views in your warehouse" is a request enterprise security teams understand and can scope cleanly.  
 * **Engine-level RBAC is well-understood.** Customers can grant metadata-views-only access via standard SQL grants per engine; no novel security primitives required.  
-* **The gaps Option 2 has are mostly v2+ features anyway.** Orphan detection, deep Puffin file introspection, catalog/storage drift detection (confirm these don’t come first in a customer pain ranking assessment).
+* **The gaps Option 2 has are mostly v3+ features anyway.** Orphan detection, deep Puffin file introspection, catalog/storage drift detection (confirm these don’t come first in a customer pain ranking assessment).
 
 ### Phased roadmap
 
 **v1 (months 0–3): query-engine polling.** REST/Glue/Snowflake/Unity catalog discovery.
 
-**v2 (months 6-9): Direct metadata read for advanced features.** Add Iceberg Java library path for orphan detection, manifest forensics, catalog/storage drift. Optional, customer-controlled, fully scoped to metadata storage prefix.
+**v2 (months 3-6): MetricsReporter integration.** Ship reporter SDK, ingest endpoint, event-sourced enrichment of polling-derived state. Real-time activity layer atop the polling baseline. Strict-mode deployment option for customers that use ingestion approaches that support **MetricsReporter** and have stricter security requirements.
 
-**v3 (months 3–6): MetricsReporter integration.** Ship reporter SDK, ingest endpoint, event-sourced enrichment of polling-derived state. Real-time activity layer atop the polling baseline. Strict-mode deployment option for customers that use ingestion approaches that support **MetricsReporter** and have stricter security requirements.
+**v3 (months 6-9): Direct metadata read for advanced features.** Add Iceberg Java library path for orphan detection, manifest forensics, catalog/storage drift. Optional, customer-controlled, fully scoped to metadata storage prefix.
 
 **v3+ (6+): Maintenance execution.** Optional Amoro integration as a backend; native maintenance for customers not running Amoro.
 
@@ -189,7 +189,7 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 * **Metadata store:** PostgreSQL schema covering catalogs, namespaces, tables, snapshots, schemas, manifests, partition specs, scan runs, derived metrics time-series, findings.  
 * **Analytics engine:** Pure Clojure functions deriving health scores, debt rankings, drift detection from raw metadata. Async post-scan computation.  
 * **REST API \+ UI:** Thin layer over derived metrics. Five views as React components on Kpow's design system.  
-* **KPow/Flex integration?:** Bidirectional with Kpow/Flex. For Iceberg tables backing Kafka topics or ingested via Apache Flink.
+* **Kpow/Flex integration:** Bidirectional with Kpow/Flex. For Iceberg tables backing Kafka topics or ingested via Apache Flink. See "Streaming integration" below.
 
 ### Metadata view query reference
 
@@ -307,7 +307,7 @@ These benefit the v2 reporter integration and improve the ecosystem.
 
 - Naming. "**LakeView**" is a placeholder. FactorHouse naming should be consistent with the Kpow/Flex pattern. Options: short noun, possibly geological/lake-themed, four characters preferred.  
 - Apache Spark vs Trino-first vs Athena-first for query connector. Which engine has the highest customer overlap in FactorHouse's existing base?  
-- Build order: v1 then v2 then v3, or interleave reporter SDK earlier for security-conscious design partners?  
+- Build order resolved: v1 query-engine -> v2 reporter -> v3 direct-metadata is the working sequence (see Phased roadmap). Open question is whether any design partner needs reporter SDK pulled into v1 alongside polling.  
 - Reuse vs fork of Kpow's auth/RBAC code: is there a shared library?
 
 ## 11.1 Appendix: existing tools quick reference
