@@ -197,17 +197,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
         All catalogs
       </div>
       <div class="nav-sub">
-        <div class="nav-item active" onclick="selectNav(this)">hive-prod</div>
+        <div class="nav-item active" onclick="selectNav(this)">glue-prod</div>
         <div class="nav-item" onclick="selectNav(this)">glue-analytics</div>
         <div class="nav-item" onclick="selectNav(this)">polaris-dev</div>
       </div>
     </div>
     <div class="nav-section">
       <div class="nav-label">tools</div>
-      <div class="nav-item" onclick="selectNav(this)">
-        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 3a2 2 0 00-2 2v6a2 2 0 002 2h6a2 2 0 002-2V5a2 2 0 00-2-2H5zm0 1h6a1 1 0 011 1v1H4V5a1 1 0 011-1z"/></svg>
-        SQL query
-      </div>
       <div class="nav-item" onclick="selectNav(this)">
         <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 4a.5.5 0 01.5.5v3h3a.5.5 0 010 1h-3v3a.5.5 0 01-1 0v-3h-3a.5.5 0 010-1h3v-3A.5.5 0 018 4z"/></svg>
         Add catalog
@@ -314,7 +310,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
         <div class="breadcrumb">
           <a onclick="showFleet()">fleet</a>
           <span class="sep">/</span>
-          <a>hive-prod</a>
+          <a>glue-prod</a>
           <span class="sep">/</span>
           <a>analytics</a>
           <span class="sep">/</span>
@@ -683,7 +679,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
                 <tr><td>Location</td><td class="mono" style="font-size:10px">s3://datalake-prod/warehouse/...</td></tr>
                 <tr><td>Current snapshot</td><td class="mono">8827491023</td></tr>
                 <tr><td>Sort order</td><td class="mono">order_id ASC NULLS LAST</td></tr>
-                <tr><td>Catalog type</td><td><span class="badge badge-gray">hive</span></td></tr>
+                <tr><td>Catalog type</td><td><span class="badge badge-gray">glue</span></td></tr>
               </table></div>
             </div>
             <div class="info-card">
@@ -691,7 +687,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
               <div class="info-rows"><table>
                 <tr><td>Last full sync</td><td class="mono">2025-01-14 23:59:42</td></tr>
                 <tr><td>Next sync in</td><td><span id="countdown" class="mono" style="color:#10b981">18s</span></td></tr>
-                <tr><td>Sync interval</td><td class="mono">30s (Quartz)</td></tr>
+                <tr><td>Sync interval</td><td class="mono">30s</td></tr>
                 <tr><td>Sync job status</td><td><span class="badge badge-green">running</span></td></tr>
                 <tr><td>Snapshots cached</td><td class="mono">2,847</td></tr>
                 <tr><td>Cache age</td><td class="mono">12s</td></tr>
@@ -845,14 +841,14 @@ renderDiffs();
 
 /* =================== Fleet debt ranking (PRD view 4) =================== */
 const debtTables=[
-  {tbl:"hive-prod / analytics / events_raw",       health:38,issue:"small files (47%)",   small:"42,108",snaps:"5,212",delp:"0%",  debt:94},
+  {tbl:"glue-prod / analytics / events_raw",       health:38,issue:"small files (47%)",   small:"42,108",snaps:"5,212",delp:"0%",  debt:94},
   {tbl:"glue-analytics / sales / clickstream",     health:44,issue:"snapshot bloat",       small:"8,103", snaps:"12,400",delp:"0%", debt:88},
-  {tbl:"hive-prod / analytics / orders_daily",     health:72,issue:"small files (22%)",   small:"3,201", snaps:"2,847", delp:"3.2%",debt:61},
+  {tbl:"glue-prod / analytics / orders_daily",     health:72,issue:"small files (22%)",   small:"3,201", snaps:"2,847", delp:"3.2%",debt:61},
   {tbl:"polaris-dev / fraud / scoring_features",   health:58,issue:"delete files (28%)",  small:"612",   snaps:"1,820", delp:"28%", debt:74},
   {tbl:"glue-analytics / sales / orders_returns",  health:66,issue:"stats stale",          small:"914",   snaps:"940",   delp:"4.1%",debt:52},
-  {tbl:"hive-prod / payments / transactions",      health:81,issue:"manifest bloat",       small:"402",   snaps:"3,150", delp:"1.0%",debt:38},
+  {tbl:"polaris-dev / payments / transactions",    health:81,issue:"manifest bloat",       small:"402",   snaps:"3,150", delp:"1.0%",debt:38},
   {tbl:"polaris-dev / ml / feature_store",         health:48,issue:"snapshot bloat",       small:"1,808", snaps:"9,402", delp:"6.4%",debt:81},
-  {tbl:"hive-prod / logs / app_events",            health:52,issue:"small files (33%)",   small:"19,402",snaps:"4,180", delp:"0%",  debt:79},
+  {tbl:"glue-prod / logs / app_events",            health:52,issue:"small files (33%)",   small:"19,402",snaps:"4,180", delp:"0%",  debt:79},
 ];
 function gradeFor(s){return s>=75?"h-good":s>=55?"h-warn":"h-bad"}
 function renderDebt(){
