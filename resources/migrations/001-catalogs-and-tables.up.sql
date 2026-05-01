@@ -13,13 +13,11 @@ CREATE TABLE catalogs (
     type        TEXT        NOT NULL,
     config      JSONB       NOT NULL DEFAULT '{}'::jsonb,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     deleted_at  TIMESTAMPTZ,
     CONSTRAINT catalogs_type_check CHECK (
         type IN ('rest', 'glue', 'polaris', 'nessie',
                  'unity-databricks', 'unity-oss', 'generic')
-    ),
-    CONSTRAINT catalogs_tenant_name_unique UNIQUE (tenant_id, name)
+    )
 );
 
 COMMENT ON TABLE  catalogs IS
@@ -29,6 +27,10 @@ COMMENT ON COLUMN catalogs.config IS
     'Connection metadata: endpoint, region, warehouse path, auth profile ' ||
     'reference. NEVER store plaintext credentials here.';
 
+-- Partial unique index instead of a table-level UNIQUE so a soft-deleted
+-- catalog can be re-registered with the same (tenant_id, name).
+CREATE UNIQUE INDEX catalogs_tenant_name_active_unique
+    ON catalogs (tenant_id, name) WHERE deleted_at IS NULL;
 CREATE INDEX catalogs_tenant_active_idx
     ON catalogs (tenant_id) WHERE deleted_at IS NULL;
 
@@ -61,8 +63,7 @@ CREATE TABLE tables (
     format_version              SMALLINT,
     first_seen_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at                TIMESTAMPTZ NOT NULL DEFAULT now(),
-    deleted_at                  TIMESTAMPTZ,
-    CONSTRAINT tables_natural_key_unique UNIQUE (catalog_id, namespace_id, name)
+    deleted_at                  TIMESTAMPTZ
 );
 
 COMMENT ON TABLE  tables IS
@@ -73,6 +74,11 @@ COMMENT ON COLUMN tables.uuid IS
     'Iceberg table UUID from metadata.json. Stable across renames; the ' ||
     'natural key is not. Use this when joining across catalog moves.';
 
+-- Partial unique index so a dropped-and-recreated Iceberg table can be
+-- recorded as a new row while the soft-deleted prior occurrence is kept
+-- for history. Joining on `uuid` is the cross-incarnation path.
+CREATE UNIQUE INDEX tables_natural_key_active_unique
+    ON tables (catalog_id, namespace_id, name) WHERE deleted_at IS NULL;
 CREATE INDEX tables_table_ref_idx ON tables (table_ref) WHERE deleted_at IS NULL;
 CREATE INDEX tables_uuid_idx      ON tables (uuid)      WHERE uuid IS NOT NULL;
 CREATE INDEX tables_catalog_idx   ON tables (catalog_id) WHERE deleted_at IS NULL;

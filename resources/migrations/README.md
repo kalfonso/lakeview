@@ -62,13 +62,17 @@ The schema covers all three acquisition paths from DESIGN.md §6:
 
 - **Identifiers.** Surrogate `id BIGINT GENERATED ALWAYS AS IDENTITY`
   primary keys throughout. Natural keys (e.g. `(catalog_id, namespace_id, name)`
-  on `tables`) are enforced via `UNIQUE` constraints.
+  on `tables`) are enforced via partial `UNIQUE` indexes scoped to
+  `WHERE deleted_at IS NULL` so a dropped-and-recreated Iceberg table
+  can be recorded as a new row alongside the soft-deleted history.
 - **Timestamps.** All timestamps are `TIMESTAMPTZ`, defaulting to `now()`
   where appropriate. Time-series tables use `observed_at`; audit tables
   use `started_at`/`finished_at`/`detected_at`.
 - **Soft delete.** `catalogs` and `tables` use `deleted_at` for
-  soft-delete; partial indexes filter out deleted rows. Other entities
-  cascade.
+  soft-delete; partial indexes filter out deleted rows for both natural-key
+  uniqueness and active-row lookups. Other entities cascade on hard delete;
+  child rows of a soft-deleted catalog stay in place and applications must
+  filter through `catalogs.deleted_at IS NULL`.
 - **Multi-tenancy.** `tenant_id UUID` is non-null on the entities that
   carry tenancy directly (`catalogs`, `scan_runs`, `findings`). Other
   entities inherit tenancy through `catalog_id`.
