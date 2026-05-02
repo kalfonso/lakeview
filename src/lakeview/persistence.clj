@@ -289,10 +289,11 @@
                                        (assoc (read-jsonb labels)
                                               :score (long value-num))]))
                                (into {}))]
-            {:table-ref    {:catalog catalog :schema schema :table table}
-             :metrics      metrics
-             :health       {:score   (long (:value-num composite))
-                            :weights (read-jsonb (:labels composite))
-                            :components comps}
-             :scan-id      (:scan-run-id composite)
-             :committed-at (str latest)}))))))
+            (when composite
+              {:table-ref    {:catalog catalog :schema schema :table table}
+               :metrics      metrics
+               :health       {:score   (long (:value-num composite))
+                              :weights (read-jsonb (:labels composite))
+                              :components comps}
+               :scan-id      (:scan-run-id composite)
+               :committed-at (str latest)})))))))
