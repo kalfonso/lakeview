@@ -34,6 +34,68 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 - Dollar-cost attribution for storage (per-partition or per-table). Storage view 3 surfaces bytes only; pricing/storage-class/billing-API integration is deferred to v2+.  
 - File compression-codec breakdown. The Iceberg metadata views expose `file_format` (PARQUET/ORC/AVRO) but not the codec; codec detection requires file-footer reads, deferred to v2+.
 
+### Non-functional requirements (v1)
+
+Numbers are design targets, not contract SLAs. They define the envelope
+v1 is built and tested against; customers that exceed them get a
+sizing conversation, not a degraded product.
+
+**Scale.** A single LakeView deployment supports up to 50 catalogs,
+500 namespaces, 5,000 tables, 10,000 retained snapshots per table,
+and 100,000 partitions per table without horizontal scaling. Beyond
+those numbers the metadata store and scan scheduler need profiling
+work scoped per deployment.
+
+**Performance.** Time-to-first-scan after table registration: under
+60 seconds. Scan cadence per table: floor 1 minute, default 5 minutes,
+ceiling 24 hours, configurable per table and overridable per catalog.
+Per-table metadata-view query budget: p95 under 10 seconds against
+the customer query engine (engine-side cost; LakeView times out at 60s).
+API read latency for cached metric responses: p95 under 200 ms.
+
+**Iceberg spec versions.** v1 tables: read-only support, file and
+partition queries work, delete-burden component reports zero.
+v2 tables: full support including positional and equality delete
+file accounting. v3 tables: read works (Iceberg Java library handles
+parsing), but health components for v3-specific features (deletion
+vectors, row lineage) land in LakeView v3.
+
+**Time-series retention.** Derived health metrics: 90-day default,
+tunable to 365 days. Snapshot history rows: 365-day default. Audit
+log (see Security): 365-day floor regardless of metrics retention,
+to meet typical SOC2 / ISO 27001 evidence windows.
+
+**Security baseline.** TLS 1.2+ on all external traffic (REST API,
+catalog, engine, object-storage clients in v3). Catalog and engine
+credentials encrypted at rest in the metadata store via
+column-level encryption keyed off a deployment-supplied master key.
+Audit log records every view read with user, timestamp, catalog,
+namespace, and table scope, mirroring Kpow's audit conventions.
+Targeted certifications: SOC2 Type II within 6 months of GA,
+ISO 27001 alignment as a follow-on. AWS Marketplace listing ships
+before the SOC2 audit completes; customers requiring an attestation
+letter wait for the post-GA cycle.
+
+**Multi-region and HA.** Active/active LakeView replicas behind a
+customer load balancer. Cross-replica scan coordination via
+PostgreSQL `pg_try_advisory_lock` (no external coordinator).
+Single-region deployment in v1; cross-region Postgres replication is
+a v2+ topic. RPO/RTO are not committed in v1 - the self-hosted model
+puts Postgres backup/restore on the customer.
+
+**Deployment minimums.** OpenJDK 21+ (LTS). PostgreSQL 14+ (advisory
+locks, JSONB). LakeView container floor: 2 vCPU / 2 GiB RAM. Postgres
+floor for the first-100-tables tier: 2 vCPU / 4 GiB RAM, 50 GiB SSD.
+Container image targets `linux/amd64` and `linux/arm64`.
+
+**Data sovereignty.** All persistent state (Postgres metadata store,
+encrypted credentials, audit log) lives in customer-controlled
+infrastructure. LakeView never stores Iceberg data files; only
+computed metrics and parsed metadata snapshots. Region pinning is
+the customer's choice via where they deploy Postgres. AWS Marketplace
+images are published per-region; v1 GA targets `us-east-1`,
+`us-west-2`, and `eu-west-1`.
+
 ### Success criteria
 
 - Three paying design-partner customers using v1 on production Iceberg tables within 9 months.  
