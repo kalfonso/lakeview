@@ -18,9 +18,30 @@
          ch.qos.logback/logback-classic   {:mvn/version "1.5.13"}
          org.slf4j/slf4j-api              {:mvn/version "2.0.16"}
 
-         ;; AWS Glue catalog adapter
+         ;; AWS Glue catalog adapter (lakeview.catalog.glue) -- iceberg-aws
+         ;; supplies the GlueCatalog implementation; AWS SDK glue/sts/s3
+         ;; pulled in directly because iceberg-aws declares them optional.
+         ;; iceberg-aws references kms.EncryptionAlgorithmSpec in
+         ;; AwsProperties' static init even when only S3FileIO is used,
+         ;; so kms must be pinned explicitly. Pin to 1.10.1 to match
+         ;; the test-fixture iceberg-rest image.
+         org.apache.iceberg/iceberg-core  {:mvn/version "1.10.1"}
+         org.apache.iceberg/iceberg-aws   {:mvn/version "1.10.1"}
+         ;; GlueCatalog implements Hadoop's Configurable interface;
+         ;; instantiating the class triggers a Configuration class-load
+         ;; even when we never call setConf. hadoop-common is the
+         ;; minimal carrier; common-runtime exclusions trim ~30 MB.
+         org.apache.hadoop/hadoop-common  {:mvn/version "3.4.1"
+                                           :exclusions [org.apache.zookeeper/zookeeper
+                                                        org.eclipse.jetty/*
+                                                        org.apache.curator/*
+                                                        org.apache.kerby/*
+                                                        com.sun.jersey/*
+                                                        org.apache.commons/commons-text]}
          software.amazon.awssdk/glue      {:mvn/version "2.28.21"}
          software.amazon.awssdk/sts       {:mvn/version "2.28.21"}
+         software.amazon.awssdk/s3        {:mvn/version "2.28.21"}
+         software.amazon.awssdk/kms       {:mvn/version "2.28.21"}
 
          ;; Trino JDBC engine
          io.trino/trino-jdbc              {:mvn/version "468"}

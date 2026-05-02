@@ -1,5 +1,5 @@
 .PHONY: test repl clean run \
-        fixture-up fixture-down fixture-clean fixture-deploy fixture-generate \
+        fixture-up fixture-up-glue fixture-down fixture-clean fixture-deploy fixture-generate \
         fixture-status fixture-verify fixture-trino \
         ui-dev ui-release ui-test
 
@@ -49,6 +49,12 @@ COMPOSE := $(CONTAINER_CMD) compose -f $(FIXTURE)/docker-compose.yml
 
 fixture-up:
 	$(COMPOSE) up -d --build
+
+# Brings up the optional moto Glue endpoint (port 4567) used by
+# `lakeview.catalog.glue-integration-test`. Skipped by default because
+# Glue is not part of the core ingest path.
+fixture-up-glue:
+	$(COMPOSE) --profile glue up -d moto-glue moto-glue-setup
 
 fixture-down:
 	$(COMPOSE) down
