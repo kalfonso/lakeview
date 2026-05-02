@@ -1,0 +1,19 @@
+;; ClojureScript build for the LakeView UI (slice 1 Health tab; issue #40).
+;; Dependencies live in deps.edn under the :cljs alias so the JVM and
+;; cljs sides share a single source of truth.
+{:deps   {:aliases [:cljs]}
+
+ :dev-http {8280 "resources/public"}
+
+ :builds
+ {:app  {:target     :browser
+         :output-dir "resources/public/js"
+         :asset-path "/js"
+         :modules    {:main {:init-fn lakeview.ui.core/init}}}
+
+  ;; node-test target keeps the unit test for the Health panel renderer
+  ;; out of the browser-runner critical path; run via `make ui-test`.
+  :test {:target     :node-test
+         :output-to  "target/cljs-tests.js"
+         :ns-regexp  "-test$"
+         :autorun    true}}}
