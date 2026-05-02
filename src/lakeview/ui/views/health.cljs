@@ -135,7 +135,7 @@
     [:span.section-head-title "Raw metrics"]]
    [:table.data-table
     (into [:tbody]
-          (for [[k v] (sort-by (comp name first) metrics)]
+          (for [[k v] (sort-by (comp name first) (or metrics {}))]
             (with-meta
               [:tr
                [:td (name k)]

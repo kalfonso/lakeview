@@ -1,8 +1,13 @@
 (ns lakeview.ui.api
   "Thin fetch wrapper for the LakeView REST API plus the re-frame
    `:fetch-health` effect. Tokens follow #39's dev-stub: read from a
-   `?token=` query string on first load and cached in `localStorage`
-   under `lakeview-token`. Real OIDC is out of slice 1 scope."
+   `?token=` query string on first load and cached in `sessionStorage`
+   under `lakeview-token`. Real OIDC is out of slice 1 scope.
+
+   TODO(slice-2 OIDC): replace this dev-stub end-to-end. Tracking
+   in issue #46 (audit Medium item, PR #45). Until then,
+   sessionStorage means the token clears on tab close, which is the
+   right default for a dev stub even if the lifecycle is short."
   (:require [re-frame.core :as rf]))
 
 (def ^:private token-key "lakeview-token")
@@ -12,13 +17,14 @@
     (.get (js/URLSearchParams. (.. js/window -location -search)) pname)))
 
 (defn dev-token
-  "Return the dev bearer token, preferring `?token=` then localStorage.
-   Caches the URL-supplied value in localStorage so refreshes keep it."
+  "Return the dev bearer token, preferring `?token=` then sessionStorage.
+   Caches the URL-supplied value in sessionStorage so navigations within
+   the same tab keep it; closing the tab discards it."
   []
   (let [from-query (some-> (query-param "token") not-empty)]
-    (when from-query (.setItem js/localStorage token-key from-query))
+    (when from-query (.setItem js/sessionStorage token-key from-query))
     (or from-query
-        (some-> js/localStorage (.getItem token-key) not-empty))))
+        (some-> js/sessionStorage (.getItem token-key) not-empty))))
 
 (defn health-url
   [{:keys [catalog-id schema table]}]
