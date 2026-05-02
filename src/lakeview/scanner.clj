@@ -79,7 +79,8 @@
                                        {:tenant-id tenant-id
                                         :table-id  table-id
                                         :catalog-id catalog-id
-                                        :engine-id  (str (:id engine))
+                                        :engine-id  (let [eid (:id engine)]
+                                                      (if (keyword? eid) (name eid) (str eid)))
                                         :scan-kind  "table-health"
                                         :acquisition-mode "query-engine"})]
             (try

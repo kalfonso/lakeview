@@ -97,17 +97,42 @@
           {:keys [catalog-id table-id]} (seed-table! datasource tag tenant-id)
           eng        (->ScriptedEngine :scripted (atom []))
           tref       {:catalog "iceberg" :schema tag :table "customers"}
-          ;; Run two scans on two threads; the advisory lock should
-          ;; serialize them (one runs to completion, the other either
-          ;; runs after the lock releases or returns :skipped).
           mk-cfg     (fn [] {:datasource datasource :engine eng
                              :tenant-id tenant-id
                              :catalog-id catalog-id :table-id table-id
-                             :table-ref tref})
-          futs       [(future (scanner/scan-once! (mk-cfg)))
-                      (future (scanner/scan-once! (mk-cfg)))]
-          results    (mapv deref futs)
-          statuses   (set (map :status results))]
-      (testing "no failures from advisory-lock contention"
-        (is (every? #{:ok :skipped} statuses)
-            (str "got " statuses " results=" results))))))
+                             :table-ref tref})]
+      (testing "two parallel scans both succeed (no failures)"
+        (let [futs    [(future (scanner/scan-once! (mk-cfg)))
+                       (future (scanner/scan-once! (mk-cfg)))]
+              results (mapv deref futs)
+              statuses (set (map :status results))]
+          (is (every? #{:ok :skipped} statuses)
+              (str "got " statuses " results=" results))))
+      (testing "scan returns :skipped when the advisory lock is held externally"
+        ;; Hold the (catalog-id, table-id) advisory lock on a side
+        ;; connection, then invoke scan-once! -- it MUST return :skipped
+        ;; immediately rather than blocking. This actually exercises the
+        ;; pg_try_advisory_lock path that the parallel-future test above
+        ;; can serialize past.
+        (with-open [side-conn (java.sql.DriverManager/getConnection pg-url)]
+          (with-open [stmt (.prepareStatement
+                            side-conn
+                            "SELECT pg_try_advisory_lock(?, ?)")]
+            (.setInt stmt 1 (int catalog-id))
+            (.setInt stmt 2 (int table-id))
+            (with-open [rs (.executeQuery stmt)]
+              (.next rs)
+              (is (.getBoolean rs 1) "side-conn must own the lock for the assertion to mean anything")))
+          (let [start  (System/currentTimeMillis)
+                result (deref (future (scanner/scan-once! (mk-cfg)))
+                              5000 ::timed-out)
+                elapsed (- (System/currentTimeMillis) start)]
+            (is (not= ::timed-out result) "scan-once! must not block while lock is held")
+            (is (= :skipped (:status result)) (str "expected :skipped, got " result))
+            (is (< elapsed 2000) (str "scan-once! took " elapsed "ms; should return promptly")))
+          (with-open [stmt (.prepareStatement
+                            side-conn
+                            "SELECT pg_advisory_unlock(?, ?)")]
+            (.setInt stmt 1 (int catalog-id))
+            (.setInt stmt 2 (int table-id))
+            (.executeQuery stmt)))))))

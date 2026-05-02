@@ -13,6 +13,7 @@
             [next.jdbc :as jdbc]
             [ring.adapter.jetty :as jetty]
             [lakeview.api :as api]
+            [lakeview.engine :as engine-proto]
             [lakeview.engine.trino :as trino]
             [lakeview.migrations :as migrations]
             [lakeview.scanner :as scanner]))
@@ -34,7 +35,16 @@
                                             (throw (ex-info ":db config required" {}))))
         _          (do (log/info "Running migrations...")
                        (migrations/migrate! db))
-        engine-rec (when engine (trino/engine engine))
+        engine-rec (when engine
+                     (let [e (trino/engine engine)]
+                       (try
+                         (engine-proto/execute-sql e "SELECT 1")
+                         (log/info "Trino engine probe ok:" (:url engine))
+                         (catch Throwable t
+                           (log/warn t "Trino engine probe failed for"
+                                     (:url engine)
+                                     "-- scans will fail until reachable")))
+                       e))
         handler    (api/handler {:datasource datasource
                                  :auth (or auth {})})
         server     (when http
