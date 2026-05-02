@@ -88,6 +88,46 @@
                       :headers {"authorization" "Bearer wrong"}})]
             (is (= 401 (:status r)))))))))
 
+(deftest ^:unit bearer-token-gates-catalog-list
+  ;; Regression for issue #46 (High): /api/v1/catalogs was previously
+  ;; reachable without a token even when LAKEVIEW_DEV_TOKEN was set.
+  (let [stub (stub-ds {#"FROM catalogs" []})
+        h    (api/handler {:datasource stub :auth {:dev-token "swordfish"}})]
+    (with-stub stub
+      (fn []
+        (testing "missing token on /api/v1/catalogs -> 401"
+          (let [r (h {:request-method :get :uri "/api/v1/catalogs"
+                      :headers {}})]
+            (is (= 401 (:status r)))))
+
+        (testing "wrong token on /api/v1/catalogs -> 401"
+          (let [r (h {:request-method :get :uri "/api/v1/catalogs"
+                      :headers {"authorization" "Bearer wrong"}})]
+            (is (= 401 (:status r)))))
+
+        (testing "correct token on /api/v1/catalogs -> 200"
+          (let [r (h {:request-method :get :uri "/api/v1/catalogs"
+                      :headers {"authorization" "Bearer swordfish"}})]
+            (is (= 200 (:status r)))))))))
+
+(deftest ^:unit bearer-token-uses-constant-time-compare
+  ;; Regression for issue #46 (High): the prior `not=` short-circuited
+  ;; on the first byte mismatch, leaking timing info. We don't assert
+  ;; on wall-clock here -- instead, sanity-check that mismatched-length
+  ;; tokens still produce a proper 401 (the length pre-check is the
+  ;; cheapest reachable code path and must not throw).
+  (let [stub (stub-ds {})
+        h    (api/handler {:datasource stub :auth {:dev-token "swordfish"}})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get :uri "/api/v1/catalogs"
+                    :headers {"authorization" "Bearer x"}})]
+          (is (= 401 (:status r))))
+        (let [r (h {:request-method :get :uri "/api/v1/catalogs"
+                    :headers {"authorization"
+                              "Bearer swordfishswordfishswordfish"}})]
+          (is (= 401 (:status r))))))))
+
 (deftest ^:unit bearer-token-skipped-when-not-configured
   (let [stub (stub-ds {#"FROM catalogs" nil})
         h    (api/handler {:datasource stub :auth {}})]

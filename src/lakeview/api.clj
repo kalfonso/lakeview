@@ -44,6 +44,16 @@
     :headers {"Content-Type" "application/json; charset=utf-8"}
     :body (ljson/write body)}))
 
+(defn- constant-time-equals?
+  "Length-checked constant-time byte compare via `MessageDigest/isEqual`.
+   Avoids the early-exit timing leak of `=`/`not=` on String values."
+  [^String a ^String b]
+  (and (some? a) (some? b)
+       (= (.length a) (.length b))
+       (java.security.MessageDigest/isEqual
+        (.getBytes a "UTF-8")
+        (.getBytes b "UTF-8"))))
+
 (defn wrap-bearer-token
   "Slice-1 bearer-token gate. Reads the configured dev token from
    `(:dev-token auth-cfg)`. If it is nil, no token check is enforced --
@@ -61,7 +71,7 @@
                   :title  "Missing bearer token"
                   :detail "Authorization header missing or malformed."})
 
-        (not= (subs authz 7) dev-token)
+        (not (constant-time-equals? (subs authz 7) dev-token))
         (problem {:status 401 :title "Invalid bearer token"})
 
         :else (handler req)))))
@@ -127,16 +137,20 @@
        :body body})))
 
 (defn router
-  "Build the reitit-ring router."
+  "Build the reitit-ring router.
+
+   Bearer-token middleware is applied to the entire `/api/v1` subtree so
+   that the catalog list (which leaks registered catalog names) is gated
+   by the same auth check as the per-table health endpoint. `/healthz`
+   and the static UI sit outside the gate by design."
   [{:keys [datasource auth] :as deps}]
   (ring/router
    [["/healthz" {:get (healthz-handler deps)}]
     ["/" {:get (index-handler deps)}]
-    ["/api/v1"
+    ["/api/v1" {:middleware [[wrap-bearer-token auth]]}
      ["/catalogs" {:get (list-catalogs-handler {::datasource datasource})}]
      ["/catalogs/:catalog-id/tables/:schema.:table/health"
-      {:get  {:handler (health-handler {::datasource datasource})
-              :middleware [[wrap-bearer-token auth]]}}]]]
+      {:get (health-handler {::datasource datasource})}]]]
    {}))
 
 (defn handler

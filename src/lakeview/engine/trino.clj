@@ -109,5 +109,18 @@
   [{:keys [id] :or {id :trino} :as config}]
   (let [url   (jdbc-url config)
         props (build-properties config)
-        ds    (jdbc/get-datasource {:jdbcUrl url :properties props})]
+        ;; next.jdbc's `get-datasource` does not accept a `:properties`
+        ;; map directly -- the Trino JDBC driver receives it as an
+        ;; unknown connection property named "properties". Wrap a
+        ;; bespoke `javax.sql.DataSource` that calls
+        ;; `DriverManager/getConnection(url, props)` instead.
+        ds    (reify javax.sql.DataSource
+                (getConnection [_]
+                  (java.sql.DriverManager/getConnection url props))
+                (getConnection [_ user pwd]
+                  (let [p (Properties.)]
+                    (.putAll p props)
+                    (.setProperty p "user" user)
+                    (when pwd (.setProperty p "password" pwd))
+                    (java.sql.DriverManager/getConnection url p))))]
     (->TrinoEngine id ds (atom false))))

@@ -119,20 +119,29 @@
      :interval-ms          -- (default 300_000 ms = 5 min)
      :on-tick              -- optional fn called with each scan result
 
+   `scan-once!` performs blocking JDBC + Trino I/O. Running it inline on
+   a `core.async` go-loop dispatch thread would tie up one of the (small)
+   default dispatch pool threads for the duration of the scan. We
+   therefore offload each tick to `a/thread` and `a/<!` the result back
+   into the loop -- the go-loop only ever holds a dispatch thread while
+   parking on a channel.
+
    Returns {:stop! (fn []) :stopped (promise)}."
   [{:keys [interval-ms on-tick] :or {interval-ms 300000} :as cfg}]
   (let [stop-ch (a/chan)
         done    (promise)]
     (a/go-loop []
-      (let [[_ port] (a/alts! [stop-ch (a/timeout 0)])]
+      (let [scan-ch (a/thread
+                      (try
+                        (scan-once! cfg)
+                        (catch Throwable t
+                          (log/error t "scanner-loop! tick errored")
+                          {:status :failed :error t})))
+            [r port] (a/alts! [stop-ch scan-ch])]
         (if (= port stop-ch)
           (deliver done :stopped)
           (do
-            (try
-              (let [r (scan-once! cfg)]
-                (when on-tick (on-tick r)))
-              (catch Throwable t
-                (log/error t "scanner-loop! tick errored")))
+            (when on-tick (on-tick r))
             (let [[_ port2] (a/alts! [stop-ch (a/timeout interval-ms)])]
               (if (= port2 stop-ch)
                 (deliver done :stopped)
