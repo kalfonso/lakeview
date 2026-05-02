@@ -119,7 +119,8 @@
    it when the system stops to release the underlying HTTP client."
   [{:keys [id uri] :as config}]
   (when-not (string? uri)
-    (throw (ex-info "REST catalog requires a :uri string" {:config config})))
+    (throw (ex-info "REST catalog requires a :uri string"
+                    {:id (:id config) :uri uri})))
   (let [adapter-id (or id "rest")
         cat        (RESTCatalog.)
         props      (build-properties config)]
