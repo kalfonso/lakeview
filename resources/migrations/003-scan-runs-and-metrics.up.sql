@@ -31,20 +31,26 @@ CREATE TABLE scan_runs (
         finished_at IS NULL OR finished_at >= started_at
     )
 );
+--;;
 
 COMMENT ON TABLE  scan_runs IS
-    'Append-only audit of scan attempts. One row per ' ||
-    '(table_id, scan_kind, started_at). Status flows ' ||
+    'Append-only audit of scan attempts. One row per '
+    '(table_id, scan_kind, started_at). Status flows '
     'pending -> running -> completed | failed | cancelled.';
+--;;
 COMMENT ON COLUMN scan_runs.acquisition_mode IS
-    'Which acquisition path produced this scan: query-engine (v1), ' ||
-    'direct-metadata (v2), or metrics-reporter (v3). Tracks per-row ' ||
+    'Which acquisition path produced this scan: query-engine (v1), '
+    'direct-metadata (v2), or metrics-reporter (v3). Tracks per-row '
     'so analytics can attribute coverage to the path that produced it.';
+--;;
 
 CREATE INDEX scan_runs_table_started_idx     ON scan_runs (table_id, started_at DESC);
+--;;
 CREATE INDEX scan_runs_tenant_started_idx    ON scan_runs (tenant_id, started_at DESC);
+--;;
 CREATE INDEX scan_runs_status_running_idx    ON scan_runs (status, started_at)
     WHERE status IN ('pending', 'running');
+--;;
 
 
 CREATE TABLE metrics (
@@ -57,25 +63,32 @@ CREATE TABLE metrics (
     labels          JSONB            NOT NULL DEFAULT '{}'::jsonb,
     PRIMARY KEY (table_id, metric_name, observed_at)
 );
+--;;
 
 COMMENT ON TABLE  metrics IS
-    'Time-series of derived per-table metrics: file counts, byte sizes, ' ||
-    'health-score components, debt-axis values. One row per ' ||
+    'Time-series of derived per-table metrics: file counts, byte sizes, '
+    'health-score components, debt-axis values. One row per '
     '(table_id, metric_name, observed_at).';
+--;;
 COMMENT ON COLUMN metrics.metric_name IS
-    'Stable identifier such as "small_file_ratio", "manifest_count", ' ||
-    '"health.score", "debt.small-files". Treat the dot-namespaced form ' ||
+    'Stable identifier such as "small_file_ratio", "manifest_count", '
+    '"health.score", "debt.small-files". Treat the dot-namespaced form '
     'as the canonical convention.';
+--;;
 COMMENT ON COLUMN metrics.labels IS
-    'Descriptive context for the metric value (partition, file-format, ' ||
-    'content-type). The PK (table_id, metric_name, observed_at) means at ' ||
-    'most one row per metric per timestamp - encode dimensional cardinality ' ||
-    'into metric_name (e.g. "partition.bytes.dt=2026-04-30") rather than ' ||
+    'Descriptive context for the metric value (partition, file-format, '
+    'content-type). The PK (table_id, metric_name, observed_at) means at '
+    'most one row per metric per timestamp - encode dimensional cardinality '
+    'into metric_name (e.g. "partition.bytes.dt=2026-04-30") rather than '
     'relying on labels to differentiate rows.';
+--;;
 
 CREATE INDEX metrics_metric_observed_idx
     ON metrics (metric_name, observed_at DESC);
+--;;
 CREATE INDEX metrics_table_observed_idx
     ON metrics (table_id, observed_at DESC);
+--;;
 CREATE INDEX metrics_scan_run_idx
     ON metrics (scan_run_id) WHERE scan_run_id IS NOT NULL;
+--;;

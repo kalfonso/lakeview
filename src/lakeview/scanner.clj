@@ -46,7 +46,7 @@
                      :got
                      boolean)]
     (if-not acquired
-      :skipped
+      {:status :skipped :reason :advisory-lock-busy}
       (try
         (body-fn conn)
         (finally

@@ -108,3 +108,19 @@ Loading rules:
 - Document per slice: catalog, engine, table, UI view, expected output for manual verification.
 - Integration tests hit a real Iceberg table fixture through the full slice; mock only systems outside lakeview's control.
 - Defer cross-slice refactors and shared abstractions until 2+ slices reveal real duplication.
+
+## Testing
+- Default loop: `LAKEVIEW_SKIP_INTEGRATION=1 make test` for unit tests only.
+- End-to-end integration tests MUST be run for every feature before declaring it done. Each slice ships with `^:integration` tests that exercise the full path through the docker fixture; running them is non-optional, not "nice to have".
+- Bring up the fixture and Postgres, then run the full suite with integration on:
+  ```bash
+  make fixture-up CONTAINER_CMD=podman      # or docker
+  make fixture-deploy CONTAINER_CMD=podman  # creates iceberg.demo.* tables + sinks
+  make fixture-generate DURATION=60 CONTAINER_CMD=podman   # seeds snapshots
+  podman run -d --name lakeview-pg -p 5432:5432 \
+    -e POSTGRES_DB=lakeview -e POSTGRES_USER=lakeview -e POSTGRES_PASSWORD=lakeview \
+    postgres:16
+  make test    # LAKEVIEW_SKIP_INTEGRATION unset -> integration tests run
+  ```
+- Tear down with `make fixture-down` and `podman rm -f lakeview-pg` when done.
+- A feature without an end-to-end integration test through the docker fixture is incomplete, regardless of unit-test coverage.

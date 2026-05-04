@@ -59,7 +59,7 @@
     (let [ds         (ds)
           tenant-id  (UUID/randomUUID)
           tag        (str "it-" (subs (str (UUID/randomUUID)) 0 8))
-          _          (migrations/migrate! pg-url)
+          _          (migrations/migrate! {:jdbcUrl pg-url})
 
           catalog-id (p/upsert-catalog! ds {:tenant-id tenant-id
                                             :name (str "cat-" tag)

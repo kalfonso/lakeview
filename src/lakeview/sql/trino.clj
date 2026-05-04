@@ -57,16 +57,21 @@
    "WHERE content = 0"))
 
 (defn snapshot-timeline-sql
-  "Snapshot history for a table within the last `days` days, newest first."
+  "Snapshot history for a table within the last `days` days, newest first.
+
+   Uses `element_at` (null on missing key) over `summary['key']` (strict).
+   Iceberg snapshot summaries omit keys that don't apply -- append-only
+   commits have no `deleted-data-files`, Kafka Connect sinks don't set
+   `engine-name` -- and strict subscript would fail the whole query."
   [table-ref days]
   (when-not (and (integer? days) (pos? days))
     (throw (ex-info "days must be a positive integer" {:days days})))
   (str
    "SELECT snapshot_id, parent_id, committed_at, operation,\n"
-   "  summary['added-data-files'] AS files_added,\n"
-   "  summary['deleted-data-files'] AS files_deleted,\n"
-   "  summary['total-files-size'] AS total_bytes_after,\n"
-   "  summary['engine-name'] AS engine\n"
+   "  element_at(summary, 'added-data-files') AS files_added,\n"
+   "  element_at(summary, 'deleted-data-files') AS files_deleted,\n"
+   "  element_at(summary, 'total-files-size') AS total_bytes_after,\n"
+   "  element_at(summary, 'engine-name') AS engine\n"
    "FROM " (qualify table-ref "snapshots") "\n"
    "WHERE committed_at > CURRENT_TIMESTAMP - INTERVAL '" days "' DAY\n"
    "ORDER BY committed_at DESC"))
