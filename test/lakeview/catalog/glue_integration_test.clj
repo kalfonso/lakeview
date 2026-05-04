@@ -63,12 +63,13 @@
     (println "[glue-integration] LAKEVIEW_SKIP_INTEGRATION set, skipping")
 
     (not (endpoint-reachable? (glue-endpoint)))
-    (is false (format (str "Glue endpoint unreachable at %s. Bring the "
-                           "fixture up with `make fixture-up-glue` (or set "
-                           "LAKEVIEW_GLUE_ENDPOINT), or set "
-                           "LAKEVIEW_SKIP_INTEGRATION=1 to run unit tests "
-                           "only.")
-                      (glue-endpoint)))
+    (is (endpoint-reachable? (glue-endpoint))
+        (format (str "Glue endpoint unreachable at %s. Bring the "
+                     "fixture up with `make fixture-up-glue` (or set "
+                     "LAKEVIEW_GLUE_ENDPOINT), or set "
+                     "LAKEVIEW_SKIP_INTEGRATION=1 to run unit tests "
+                     "only.")
+                (glue-endpoint)))
 
     :else
     (body-fn)))
