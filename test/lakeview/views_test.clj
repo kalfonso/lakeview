@@ -13,12 +13,15 @@
   ;; Needles are tried in order; more-specific ones first.
   (td/scripted-engine
    :trino
-   [["events$snapshots"
+   ;; The all-referenced-bytes-sql uses `summary['added-files-size']`
+   ;; against `$snapshots`; list it before the broader `$snapshots`
+   ;; needle so the scripted matcher returns the correct shape.
+   [["added-files-size"
+     [{:all_referenced_bytes 120000000000 :snapshot_count 5}]]
+    ["events$snapshots"
      [{:snapshot_id 1 :parent_id nil :committed_at "2026-04-30"
        :operation "append" :files_added 10 :files_deleted 0
        :total_bytes_after 100000000000 :engine "spark"}]]
-    ["events$all_data_files"
-     [{:all_referenced_bytes 120000000000 :snapshot_count 5}]]
     ["events$manifests"
      [{:manifest_count 4 :total_manifest_bytes 800000
        :avg_files_per_manifest 250.0}]]
@@ -84,8 +87,12 @@
            (first (:transitions summary))))))
 
 (deftest storage-view-derives-bloat-multiplier
+  ;; Needle order matters: the partition-cost SQL also references
+  ;; `events$files`; "added-files-size" (the new all-referenced fallback
+  ;; via $snapshots.summary) and "GROUP BY partition" are the unique
+  ;; substrings per query, so list those first.
   (let [eng    (td/scripted-engine
-                [["events$all_data_files"
+                [["added-files-size"
                   [{:all_referenced_bytes 300 :snapshot_count 4}]]
                  ["AS current_bytes"
                   [{:current_bytes 100}]]
@@ -117,9 +124,13 @@
               ["orders$manifests"
                [{:manifest_count 1 :total_manifest_bytes 1
                  :avg_files_per_manifest 1000.0}]]
-              ["events$all_data_files"
-               [{:all_referenced_bytes 1 :snapshot_count 1}]]
-              ["orders$all_data_files"
+              ;; New all-referenced fallback queries `$snapshots` with
+              ;; `summary['added-files-size']` instead of $all_data_files
+              ;; (Trino does not expose $all_files). debt-view runs the
+              ;; same SQL across multiple tables so we share one needle:
+              ;; the per-table $files needles below produce different
+              ;; total_bytes, which is what drives the bloat-multiplier.
+              ["added-files-size"
                [{:all_referenced_bytes 1 :snapshot_count 1}]]
               ["AS data_files"
                [{:data_files 100 :delete_files 0}]]

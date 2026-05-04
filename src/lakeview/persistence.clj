@@ -246,12 +246,18 @@
 
    Returns nil when no metrics exist for the table.
 
+   `:table-ref` is the `{:catalog :schema :table}` map shape used in the
+   API response; `find-table-id` needs the canonical
+   `\"catalog.schema.name\"` string stored in `tables.table_ref`, so we
+   compose it here.
+
    Output shape matches `docs/API.md` §4.1:
      {:table-ref ... :metrics {...} :health {...}
       :scan-id ... :committed-at <ISO-8601>}"
   [ds {:keys [table-ref] :as args}]
   (let [{:keys [catalog schema table]} table-ref
-        table-id (or (:table-id args) (find-table-id ds table-ref))]
+        table-id (or (:table-id args)
+                     (find-table-id ds (str catalog "." schema "." table)))]
     (when table-id
       (let [;; latest observed_at for this table
             latest (-> (jdbc/execute-one!

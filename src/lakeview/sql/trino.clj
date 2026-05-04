@@ -5,7 +5,7 @@
    Adapters for other engines (Snowflake, Athena, Spark) translate from these.
 
    Iceberg metadata views used:
-     $files, $snapshots, $all_data_files, $manifests
+     $files, $snapshots, $all_files, $manifests
    See https://iceberg.apache.org/docs/latest/spark-queries/#inspecting-tables")
 
 (def ^:const small-file-threshold-bytes
@@ -85,12 +85,26 @@
    "WHERE content = 0"))
 
 (defn all-referenced-bytes-sql
-  "Bytes referenced across all retained snapshots (time-travel cost)."
+  "Bytes referenced across all retained snapshots (time-travel cost).
+
+   Trino's Iceberg connector does NOT expose a `$all_files` /
+   `$all_data_files` metadata view (Spark does, Trino does not -- see
+   docs/connector-trino-review.md). The slice 1 implementation
+   originally targeted `$all_data_files` and never ran end-to-end
+   until the api integration test caught it.
+
+   v1 fallback: derive the cumulative bytes added across the snapshot
+   history from `$snapshots.summary['added-files-size']`. This sums
+   the bytes added at each commit -- equal to total bytes ever
+   stored in the table (assuming no orphan-file cleanup, which is
+   v3+ scope per PRD non-goals). The gap between this and
+   `current-snapshot-bytes` is the time-travel retention overhead."
   [table-ref]
   (str
-   "SELECT COALESCE(SUM(file_size_in_bytes), 0) AS all_referenced_bytes,\n"
-   "  COUNT(DISTINCT snapshot_id) AS snapshot_count\n"
-   "FROM " (qualify table-ref "all_data_files")))
+   "SELECT COALESCE(SUM(CAST(summary['added-files-size'] AS BIGINT)), 0)\n"
+   "         AS all_referenced_bytes,\n"
+   "  COUNT(*) AS snapshot_count\n"
+   "FROM " (qualify table-ref "snapshots")))
 
 (defn partition-cost-sql
   "Top `limit` partitions by stored bytes for the current snapshot."

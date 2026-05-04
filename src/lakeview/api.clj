@@ -104,10 +104,34 @@
                       :next-cursor nil
                       :limit (count rows)}))))
 
+(defn- split-schema-table
+  "Per `docs/API.md` §1.7 the URL segment `{schema}.{table}` is joined
+   by a literal `.`. A schema or table name containing a `.` is
+   rejected and the caller is expected to use the (yet-to-ship) explicit
+   `?schema=&table=` form. Reitit cannot split a segment on `.` into two
+   path params, so we pull the segment as a single `:table-ident` and
+   split here.
+
+   Returns [schema table] on success, nil on a malformed segment."
+  [^String table-ident]
+  (when table-ident
+    (let [parts (.split table-ident "\\.")]
+      (when (= 2 (alength parts))
+        [(aget parts 0) (aget parts 1)]))))
+
 (defn- health-handler [{::keys [datasource]}]
-  (fn [{{:keys [catalog-id schema table]} :path-params :as req}]
-    (let [cat (find-catalog datasource catalog-id)]
+  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+    (let [cat        (find-catalog datasource catalog-id)
+          [schema table] (split-schema-table table-ident)]
       (cond
+        (or (nil? schema) (nil? table))
+        (problem {:status 400 :title "Invalid table identifier"
+                  :detail (str "Expected `schema.table`, got `" table-ident
+                               "`. Schemas or tables whose names contain "
+                               "`.` are not yet supported in the path "
+                               "form; use ?schema=&table= instead.")
+                  :instance (:uri req)})
+
         (nil? cat)
         (problem {:status 404 :title "Catalog not found"
                   :detail (str "Catalog '" catalog-id "' is not registered.")
@@ -149,7 +173,12 @@
     ["/" {:get (index-handler deps)}]
     ["/api/v1" {:middleware [[wrap-bearer-token auth]]}
      ["/catalogs" {:get (list-catalogs-handler {::datasource datasource})}]
-     ["/catalogs/:catalog-id/tables/:schema.:table/health"
+     ;; Reitit does not support multi-param segments separated by a
+     ;; literal `.` (it would treat `:schema.:table` as a single param
+     ;; named "schema.table"). Per docs/API.md §1.7 the wire form is
+     ;; `{schema}.{table}` joined by a dot, so we capture the whole
+     ;; segment as `:table-ident` and split it inside the handler.
+     ["/catalogs/:catalog-id/tables/:table-ident/health"
       {:get (health-handler {::datasource datasource})}]]]
    {}))
 

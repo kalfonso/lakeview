@@ -114,4 +114,21 @@
         (is (= 50 (get-in got [:health :components :storage-bloat :score]))))
 
       (testing "weights round-trip"
-        (is (= 0.4 (get-in got [:health :weights :small-files])))))))
+        (is (= 0.4 (get-in got [:health :weights :small-files]))))
+
+      (testing "read-latest-health resolves table by canonical ref string when :table-id omitted"
+        ;; The API handler passes only :table-ref (no :table-id), so the
+        ;; find-table-id path must compose `<catalog>.<schema>.<table>`
+        ;; and match `tables.table_ref`. Regression: the prior code
+        ;; passed the map straight into the SQL parameter and silently
+        ;; returned nil. Note: the seeded canonical key uses "iceberg"
+        ;; as the leading segment (the engine-side catalog name); the
+        ;; API in production composes `<catalog-name>.<schema>.<table>`
+        ;; from `catalogs.name`, but here we just verify the lookup is
+        ;; correct given a matching key.
+        (let [via-find (p/read-latest-health
+                        ds {:table-ref {:catalog "iceberg"
+                                        :schema tag
+                                        :table "customers"}})]
+          (is (some? via-find) "read-latest-health must find the row without :table-id")
+          (is (= 62 (get-in via-find [:health :score]))))))))
