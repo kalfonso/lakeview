@@ -117,3 +117,24 @@
                                  (java.time.Instant/parse
                                   "2026-04-29T07:15:00Z"))))))
   (is (nil? (#'p/->utc-offset nil))))
+
+(deftest ^:unit ->iso-string-renders-timestamp-as-iso8601
+  ;; #59 High regression guard. read-recent-snapshots renders the
+  ;; TIMESTAMPTZ column via ->iso-string; the timeline parser then
+  ;; consumes the result via Instant/parse. (str ts) on a
+  ;; java.sql.Timestamp would yield "2026-04-29 07:15:00.0" -- a
+  ;; format Instant/parse rejects -- which is the bug that silently
+  ;; emptied summary.daily even with non-zero summary.totals.commits.
+  (let [inst (java.time.Instant/parse "2026-04-29T07:15:00Z")
+        ts   (java.sql.Timestamp. (.toEpochMilli inst))
+        odt  (java.time.OffsetDateTime/ofInstant inst java.time.ZoneOffset/UTC)]
+    (testing "Timestamp -> ISO-8601"
+      (let [s (#'p/->iso-string ts)]
+        (is (= "2026-04-29T07:15:00Z" s))
+        (is (= inst (java.time.Instant/parse s)))))
+    (testing "OffsetDateTime -> ISO-8601"
+      (is (= "2026-04-29T07:15:00Z" (#'p/->iso-string odt))))
+    (testing "Instant -> ISO-8601"
+      (is (= "2026-04-29T07:15:00Z" (#'p/->iso-string inst))))
+    (testing "nil passes through"
+      (is (nil? (#'p/->iso-string nil))))))

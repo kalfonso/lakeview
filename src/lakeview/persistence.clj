@@ -376,7 +376,11 @@
              (assoc s
                     :snapshot_id  (some-> snapshot-id long)
                     :parent_id    (some-> parent-snapshot-id long)
-                    :committed_at (str committed-at)
+                    ;; pgjdbc returns java.sql.Timestamp for TIMESTAMPTZ.
+                    ;; (str ts) yields "2026-04-29 07:15:00.0" which the
+                    ;; timeline parser cannot read; ->iso-string handles
+                    ;; Timestamp / OffsetDateTime / Instant uniformly.
+                    :committed_at (->iso-string committed-at)
                     :operation    operation
                     :schema_id    schema-id
                     :engine       engine-name)))

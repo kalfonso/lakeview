@@ -175,7 +175,15 @@
                   (is (= #{:totals :operations :engines :daily :transitions}
                          (set (keys s))))
                   (is (pos? (-> s :totals :commits))
-                      "summary.totals.commits must be > 0 per #54 acceptance")))))
+                      "summary.totals.commits must be > 0 per #54 acceptance")
+                  ;; #59 High: regression guard for pgjdbc Timestamp.toString
+                  ;; producing unparseable :committed_at strings, which would
+                  ;; silently empty :daily and :transitions even with non-zero
+                  ;; :totals.
+                  (is (pos? (count (:daily s)))
+                      "summary.daily must have at least one bucket")
+                  (is (every? string? (map :day (:daily s)))
+                      "each daily bucket must carry an ISO date")))))
 
           (testing "?days=14 narrows the window"
             (let [handler (api/handler {:datasource datasource :auth {}})
