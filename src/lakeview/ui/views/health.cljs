@@ -50,10 +50,11 @@
   (str "avg " (Math/round (or avg-files-per-manifest 0))
        " files / " (or manifest-count 0) " manifests"))
 
-(defmethod axis-value :storage-bloat [_ {:keys [multiplier]}]
+(defmethod axis-value :storage-bloat [_ {:keys [multiplier saturated?]}]
   (cond
-    (nil? multiplier) "n/a"
+    saturated? "+inf x"
     (or (= multiplier ##Inf) (= multiplier "Infinity")) "+inf x"
+    (nil? multiplier) "n/a"
     :else (str (.toFixed (js/Number. multiplier) 2) "x")))
 
 (defmethod axis-value :default [_ _] "")

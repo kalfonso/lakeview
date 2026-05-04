@@ -96,3 +96,19 @@
     (is (vector? out))
     (is (not (has-class? out "score-card")))
     (is (not (has-class? out "banner-error")))))
+
+(deftest storage-bloat-saturated-renders-inf
+  (testing ":saturated? true (current=0, history>0) renders '+inf x' even with nil multiplier"
+    (let [saturated (assoc-in response-fixture
+                              [:health :components :storage-bloat]
+                              {:score 0 :multiplier nil :saturated? true
+                               :current-bytes 0 :all-referenced-bytes 1000000000000})
+          text (text-of (h/panel {:response saturated}))]
+      (is (re-find #"\+inf x" text))))
+  (testing "legacy ##Inf string (from pre-fix persisted rows) still renders '+inf x'"
+    (let [legacy (assoc-in response-fixture
+                           [:health :components :storage-bloat]
+                           {:score 0 :multiplier "Infinity"
+                            :current-bytes 0 :all-referenced-bytes 1000000000000})
+          text (text-of (h/panel {:response legacy}))]
+      (is (re-find #"\+inf x" text)))))

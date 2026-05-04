@@ -88,20 +88,27 @@
 
    When current-bytes is zero but all-referenced-bytes is non-zero the table
    carries history with no live data -- effectively infinite bloat. Treat
-   that as worst-case (score 0). Truly-empty (both zero) stays at 100."
+   that as worst-case (score 0). Truly-empty (both zero) stays at 100.
+
+   The saturated case is signalled by `:saturated? true` with `:multiplier
+   nil` rather than `##Inf`, because `##Inf` round-trips through Jackson as
+   the non-standard JSON token `Infinity` which Postgres JSONB rejects."
   [{:keys [current-bytes all-referenced-bytes]}]
   (let [cur (nonneg current-bytes)
         all (nonneg (or all-referenced-bytes cur))]
     (if (zero? cur)
       (if (zero? all)
-        {:score 100 :multiplier 1.0 :current-bytes 0 :all-referenced-bytes 0}
-        {:score 0   :multiplier ##Inf :current-bytes 0 :all-referenced-bytes all})
+        {:score 100 :multiplier 1.0 :current-bytes 0 :all-referenced-bytes 0
+         :saturated? false}
+        {:score 0 :multiplier nil :current-bytes 0 :all-referenced-bytes all
+         :saturated? true})
       (let [mult    (/ all (double cur))
             score-r (- 1.0 (/ (- (max 1.0 mult) 1.0) 9.0))]
         {:score (pct score-r)
          :multiplier mult
          :current-bytes cur
-         :all-referenced-bytes all}))))
+         :all-referenced-bytes all
+         :saturated? false}))))
 
 (defn score-table
   "Compute an overall table-health score from a flat metrics map.
