@@ -16,8 +16,8 @@
 
 (defn- stub-ds
   "Build a StubDatasource that responds based on substrings in the SQL."
-  ([responses-by-needle]
-   (->StubDatasource responses-by-needle (atom []))))
+  [responses-by-needle]
+  (->StubDatasource responses-by-needle (atom [])))
 
 ;; The handlers reach into `next.jdbc` directly. Rather than try to fake
 ;; out a JDBC driver, we redef the two methods we use against a
