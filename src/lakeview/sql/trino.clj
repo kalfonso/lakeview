@@ -62,15 +62,22 @@
    Uses `element_at` (null on missing key) over `summary['key']` (strict).
    Iceberg snapshot summaries omit keys that don't apply -- append-only
    commits have no `deleted-data-files`, Kafka Connect sinks don't set
-   `engine-name` -- and strict subscript would fail the whole query."
+   `engine-name` -- and strict subscript would fail the whole query.
+
+   Iceberg's snapshot summary is `Map<String, String>` -- every value is
+   a varchar at the metadata layer, including counts and byte totals.
+   Cast the numeric ones to BIGINT here so downstream analytics
+   (`lakeview.timeline/analyze`) can `+` them without per-callsite
+   coercion. `try_cast` returns NULL on a non-numeric value rather than
+   failing the whole row."
   [table-ref days]
   (when-not (and (integer? days) (pos? days))
     (throw (ex-info "days must be a positive integer" {:days days})))
   (str
    "SELECT snapshot_id, parent_id, committed_at, operation,\n"
-   "  element_at(summary, 'added-data-files') AS files_added,\n"
-   "  element_at(summary, 'deleted-data-files') AS files_deleted,\n"
-   "  element_at(summary, 'total-files-size') AS total_bytes_after,\n"
+   "  try_cast(element_at(summary, 'added-data-files') AS BIGINT) AS files_added,\n"
+   "  try_cast(element_at(summary, 'deleted-data-files') AS BIGINT) AS files_deleted,\n"
+   "  try_cast(element_at(summary, 'total-files-size') AS BIGINT) AS total_bytes_after,\n"
    "  element_at(summary, 'engine-name') AS engine\n"
    "FROM " (qualify table-ref "snapshots") "\n"
    "WHERE committed_at > CURRENT_TIMESTAMP - INTERVAL '" days "' DAY\n"

@@ -1,9 +1,10 @@
 (ns lakeview.scanner
-  "Single-table health scanner.
+  "Single-table scanner.
 
    `scan-once!` is the unit of work: it acquires a Postgres advisory lock
-   keyed on `(catalog-id, table-id)`, runs `lakeview.views/health-view`
-   through the configured engine, and writes the result to the metrics
+   keyed on the `(catalog-id, table-id)` (or, for timeline scans, on
+   `(table-id, kind-discriminator)`), runs the configured view through
+   the query engine, and writes the result to the metrics or snapshots
    store via `lakeview.persistence`.
 
    `scanner-loop!` runs `scan-once!` on a fixed interval inside a
@@ -21,16 +22,25 @@
             [lakeview.persistence :as p]
             [lakeview.views :as views]))
 
-(defn- advisory-key
-  "Pack `(catalog-id, table-id)` into a single signed BIGINT for
-   `pg_try_advisory_lock`. Postgres takes either one BIGINT or two INT4
-   keys; we go with two INT4 to avoid manual bit-packing.
+(def ^:private scan-kind-codes
+  "Discriminator INT4 for advisory-lock slot 2 when scan-kind is not
+   `:health`. Chosen well above any plausible `catalog-id` or `table-id`
+   value (NFR caps: 50 catalogs, 5000 tables) so the lock space cannot
+   collide with the health-scan key `(catalog-id, table-id)`."
+  {:timeline (unchecked-int 0x40000002)})
 
-   `pg_try_advisory_lock(int, int)` accepts INT4; ids past 2^31 will
-   wrap. Slice 1 IDs are tiny so this is fine; revisit when fleet
-   crosses ~2 billion tables."
-  [catalog-id table-id]
-  [(int catalog-id) (int table-id)])
+(defn- advisory-key
+  "Pack the lock key into the `(int4, int4)` pair `pg_try_advisory_lock`
+   takes. Health scans keep the slice-1 key `(catalog-id, table-id)` for
+   backward compatibility with the existing concurrency tests. Timeline
+   scans key on `(table-id, scan-kind-code)` so two timeline scans on the
+   same table serialise while different tables (or different kinds on the
+   same table) run in parallel -- per issue #54's `(table_id, scan_kind)`
+   acceptance."
+  [{:keys [catalog-id table-id scan-kind]}]
+  (case scan-kind
+    :timeline [(int table-id) (scan-kind-codes :timeline)]
+    [(int catalog-id) (int table-id)]))
 
 (defn- with-advisory-lock
   "Acquire a session-scoped advisory lock on the conn for the duration of
@@ -54,49 +64,95 @@
            conn
            ["SELECT pg_advisory_unlock(?, ?)" k1 k2]))))))
 
+(defn- engine-id-str [engine]
+  (let [eid (:id engine)]
+    (cond
+      (keyword? eid) (name eid)
+      (nil? eid)     "unknown"
+      :else          (str eid))))
+
+(defn- scan-kind-label
+  "Persisted `scan_runs.scan_kind` text. `:health` keeps slice 1's
+   `table-health` label so existing rows and queries stay valid."
+  [k]
+  (case k
+    :timeline "timeline"
+    "table-health"))
+
+(defn- run-health-scan!
+  [conn {:keys [engine table-ref table-id]} run]
+  (let [view (views/health-view engine table-ref)
+        res  (p/write-health-metrics!
+              conn
+              {:table-id table-id
+               :scan-run-id (:id run)
+               :health-view-result view})]
+    {:status :ok
+     :scan-run-id (:id run)
+     :rows-written (:rows-written res)}))
+
+(defn- run-timeline-scan!
+  [conn {:keys [engine table-ref table-id timeline-days]
+         :or {timeline-days 30}} run]
+  (let [view (views/timeline-view engine table-ref timeline-days)
+        res  (p/upsert-snapshots!
+              conn
+              {:table-id table-id
+               :rows (:snapshots view)})]
+    {:status :ok
+     :scan-run-id (:id run)
+     :rows-written (:rows-written res)
+     :rows-seen   (:rows-seen res)}))
+
 (defn scan-once!
   "Run one scan cycle for `table-ref`, end-to-end:
 
      1. open a Postgres connection
-     2. acquire `pg_try_advisory_lock(catalog-id, table-id)`
+     2. acquire `pg_try_advisory_lock` for the `(scan-kind, ids)` pair
      3. start a scan-run row
-     4. invoke `views/health-view` through the engine
-     5. persist the result via `write-health-metrics!`
+     4. invoke the per-kind view through the engine
+     5. persist the result (metrics for health, snapshot rows for timeline)
      6. mark the scan-run completed (or failed)
      7. release the lock
+
+   Config:
+     :scan-kind        -- `:health` (default) or `:timeline`
+     :timeline-days    -- (timeline only) day window passed to the SQL
+                          template; default 30, max enforced upstream.
 
    Returns one of:
      {:status :ok      :scan-run-id ...}
      {:status :skipped :reason :advisory-lock-busy}
      {:status :failed  :error <ex-info>}"
-  [{:keys [datasource engine tenant-id catalog-id table-id table-ref]}]
+  [{:keys [datasource engine tenant-id catalog-id table-id
+           scan-kind]
+    :or {scan-kind :health}
+    :as cfg}]
   (let [conn (jdbc/get-connection datasource)]
     (try
       (with-advisory-lock
-        conn (advisory-key catalog-id table-id)
+        conn (advisory-key {:catalog-id catalog-id
+                            :table-id   table-id
+                            :scan-kind  scan-kind})
         (fn [conn]
-          (let [run (p/start-scan-run! conn
-                                       {:tenant-id tenant-id
-                                        :table-id  table-id
-                                        :catalog-id catalog-id
-                                        :engine-id  (let [eid (:id engine)]
-                                                      (if (keyword? eid) (name eid) (str eid)))
-                                        :scan-kind  "table-health"
-                                        :acquisition-mode "query-engine"})]
+          (let [run (p/start-scan-run!
+                     conn
+                     {:tenant-id   tenant-id
+                      :table-id    table-id
+                      :catalog-id  catalog-id
+                      :engine-id   (engine-id-str engine)
+                      :scan-kind   (scan-kind-label scan-kind)
+                      :acquisition-mode "query-engine"})]
             (try
-              (let [view (views/health-view engine table-ref)
-                    res  (p/write-health-metrics!
-                          conn
-                          {:table-id table-id
-                           :scan-run-id (:id run)
-                           :health-view-result view})]
+              (let [result (case scan-kind
+                             :timeline (run-timeline-scan! conn cfg run)
+                             (run-health-scan! conn cfg run))]
                 (p/finish-scan-run! conn {:scan-run-id (:id run)
-                                          :status "completed"})
-                {:status :ok
-                 :scan-run-id (:id run)
-                 :rows-written (:rows-written res)})
+                                          :status "completed"
+                                          :rows-scanned (:rows-written result)})
+                result)
               (catch Throwable t
-                (log/warn t "scan failed for" table-ref)
+                (log/warn t "scan failed for" (:table-ref cfg))
                 (p/finish-scan-run!
                  conn
                  {:scan-run-id (:id run)
@@ -117,6 +173,7 @@
      :catalog-id           -- BIGINT primary key in `catalogs`
      :table-id             -- BIGINT primary key in `tables`
      :table-ref            -- {:catalog :schema :table}
+     :scan-kind            -- `:health` (default) or `:timeline`
      :interval-ms          -- (default 300_000 ms = 5 min)
      :on-tick              -- optional fn called with each scan result
 

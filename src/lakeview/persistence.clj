@@ -12,13 +12,19 @@
                               into the time-series `metrics` table
      - `read-latest-health`  fetch the most recent health row for a
                               `(catalog, schema, table)` triple
+     - `upsert-snapshots!`   persist Iceberg snapshot rows produced by
+                              `lakeview.sql.trino/snapshot-timeline-sql`
+     - `read-recent-snapshots` reconstruct the engine-row shape for the
+                              last `:days` days of a table's history
 
    Storage layout: per `resources/migrations/00{1..3}-*.sql`. Health
    metrics are stored one-row-per-(table_id, metric_name, observed_at)
    in the `metrics` table; the scanner expands a single
    `lakeview.views/health-view` result into ~20 metric rows under a
    stable `metric_name` namespace (e.g. `health.score`,
-   `health.metrics.total-files`)."
+   `health.metrics.total-files`). Snapshot timeline rows live in the
+   `snapshots` table from migration 002, deduped by the
+   `(table_id, snapshot_id)` UNIQUE constraint."
   (:require [clojure.string :as str]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
@@ -239,6 +245,142 @@
           (:value_num r) (or (:labels r) (->jsonb {}))])))
     {:rows-written (count rows)
      :observed-at observed-at}))
+
+;; ---- snapshot timeline -----------------------------------------------
+
+(def ^:private snapshot-allowed-operations
+  "snapshots_operation_check (migration 002) whitelists these four
+   Iceberg operations plus NULL. Anything else (e.g. an unrecognised
+   value from a future spec) is coerced to NULL rather than failing the
+   whole scan."
+  #{"append" "overwrite" "delete" "replace"})
+
+(defn- coerce-operation
+  [op]
+  (when (and op (snapshot-allowed-operations op)) op))
+
+(defn- ->utc-offset
+  "Coerce a `:committed_at` value into the OffsetDateTime that the
+   `committed_at TIMESTAMPTZ` column expects, regardless of whether the
+   JDBC driver handed back a String (test fixtures), Instant (Trino),
+   OffsetDateTime, or java.sql.Timestamp."
+  ^OffsetDateTime [v]
+  (cond
+    (nil? v) nil
+    (instance? OffsetDateTime v) v
+    (instance? Instant v)
+    (OffsetDateTime/ofInstant ^Instant v ZoneOffset/UTC)
+    (instance? java.sql.Timestamp v)
+    (OffsetDateTime/ofInstant (.toInstant ^java.sql.Timestamp v) ZoneOffset/UTC)
+    (string? v)
+    (OffsetDateTime/ofInstant (Instant/parse ^String v) ZoneOffset/UTC)))
+
+(defn- ->iso-string
+  "Render a time-like value to ISO-8601 UTC for storage in the JSONB
+   summary. Non-time scalars pass through unchanged."
+  [x]
+  (cond
+    (nil? x) nil
+    (instance? Instant x) (str x)
+    (instance? OffsetDateTime x)
+    (.toString (.toInstant ^OffsetDateTime x))
+    (instance? java.sql.Timestamp x)
+    (str (.toInstant ^java.sql.Timestamp x))
+    :else x))
+
+(defn- normalize-summary
+  "Snapshot rows from `snapshot-timeline-sql` may carry java.time values
+   (Trino driver) or strings (test doubles). The `summary` JSONB column
+   stores the row verbatim with timestamps stringified so jsonista can
+   serialise without a custom JavaTimeModule."
+  [row]
+  (reduce-kv (fn [m k v] (assoc m k (->iso-string v))) {} row))
+
+(defn upsert-snapshots!
+  "Insert Iceberg snapshot rows for `table-id`. `rows` is the seq returned
+   by `lakeview.sql.trino/snapshot-timeline-sql` after engine execution.
+   Idempotent on (table_id, snapshot_id): re-running a scan over the
+   same window is a no-op for already-recorded snapshots, satisfying the
+   issue #54 acceptance criterion that two back-to-back scans do not
+   duplicate rows.
+
+   `summary` JSONB stores the row verbatim (snake_case keys, ISO-8601
+   strings for timestamps). Break-out columns: `committed_at`,
+   `operation`, `engine_name`, `schema_id`. Returns
+   `{:rows-written N :rows-seen M}` where written counts the rows the
+   ON CONFLICT clause actually inserted (a re-run reports 0).
+
+   Skips rows whose `:committed_at` is missing or unparseable -- the
+   column is NOT NULL and there is no useful interpretation for a
+   timeline entry without a timestamp."
+  [ds {:keys [table-id rows]}]
+  (let [sql (str "INSERT INTO snapshots "
+                 "  (table_id, snapshot_id, parent_snapshot_id, "
+                 "   committed_at, operation, schema_id, engine_name, "
+                 "   summary) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                 "ON CONFLICT (table_id, snapshot_id) DO NOTHING "
+                 "RETURNING id")
+        n   (atom 0)
+        seen (atom 0)]
+    (jdbc/with-transaction [tx ds]
+      (doseq [r rows]
+        (swap! seen inc)
+        (when-let [committed (->utc-offset (:committed_at r))]
+          (when-let [snap-id (:snapshot_id r)]
+            (let [res (jdbc/execute-one!
+                       tx
+                       [sql
+                        table-id
+                        (long snap-id)
+                        (some-> (:parent_id r) long)
+                        committed
+                        (coerce-operation (:operation r))
+                        (some-> (:schema_id r) int)
+                        (:engine r)
+                        (->jsonb (normalize-summary r))]
+                       opts)]
+              (when res (swap! n inc)))))))
+    {:rows-written @n :rows-seen @seen}))
+
+(defn read-recent-snapshots
+  "Fetch snapshot rows for a table within the last `days` days, ordered
+   `committed_at DESC`. Returns rows in the engine-row shape consumed by
+   `lakeview.timeline/analyze`:
+     {:snapshot_id :parent_id :committed_at :operation
+      :files_added :files_deleted :total_bytes_after :engine :schema_id}
+
+   `:table-ref` is the `{:catalog :schema :table}` map; resolved via
+   `find-table-id`. `:table-id` may be supplied to skip the lookup.
+   Returns nil when the table is unknown, [] when known with no rows."
+  [ds {:keys [table-ref table-id days] :or {days 30}}]
+  (let [tid (or table-id
+                (when-let [{:keys [catalog schema table]} table-ref]
+                  (find-table-id ds (str catalog "." schema "." table))))]
+    (when tid
+      (let [rows (jdbc/execute!
+                  ds
+                  [(str "SELECT snapshot_id, parent_snapshot_id, "
+                        "       committed_at, operation, schema_id, "
+                        "       engine_name, summary "
+                        "  FROM snapshots "
+                        " WHERE table_id = ? "
+                        "   AND committed_at > now() - make_interval(days => ?) "
+                        " ORDER BY committed_at DESC")
+                   tid (int days)]
+                  opts)]
+        (mapv
+         (fn [{:keys [snapshot-id parent-snapshot-id committed-at
+                      operation schema-id engine-name summary]}]
+           (let [s (read-jsonb summary)]
+             (assoc s
+                    :snapshot_id  (some-> snapshot-id long)
+                    :parent_id    (some-> parent-snapshot-id long)
+                    :committed_at (str committed-at)
+                    :operation    operation
+                    :schema_id    schema-id
+                    :engine       engine-name)))
+         rows)))))
 
 (defn read-latest-health
   "Reconstruct the latest `health-view`-shaped map for a table, by

@@ -81,3 +81,39 @@
         names (->> rows (map :metric_name) set)]
     (is (contains? names "health.metrics.total-files"))
     (is (not (contains? names "health.metrics.small-files")))))
+
+;; -- snapshot timeline helpers (issue #54) ---------------------------------
+
+(deftest ^:unit coerce-operation-passes-whitelist
+  (doseq [op ["append" "overwrite" "delete" "replace"]]
+    (is (= op (#'p/coerce-operation op))
+        (str op " is on the migration 002 whitelist"))))
+
+(deftest ^:unit coerce-operation-coerces-unknown-to-nil
+  ;; snapshots_operation_check would otherwise fail the whole row.
+  ;; Drop the value; keep the row.
+  (is (nil? (#'p/coerce-operation "compact")))
+  (is (nil? (#'p/coerce-operation "")))
+  (is (nil? (#'p/coerce-operation nil))))
+
+(deftest ^:unit normalize-summary-stringifies-timestamps
+  (let [inst (java.time.Instant/parse "2026-04-29T07:15:00Z")
+        out  (#'p/normalize-summary
+              {:snapshot_id 42
+               :parent_id   41
+               :committed_at inst
+               :operation "append"
+               :files_added 5
+               :engine "spark"})]
+    (is (= "2026-04-29T07:15:00Z" (:committed_at out)))
+    (is (= 42 (:snapshot_id out)))
+    (is (= "spark" (:engine out)))))
+
+(deftest ^:unit ->utc-offset-accepts-strings-instants-timestamps
+  (is (some? (#'p/->utc-offset "2026-04-29T07:15:00Z")))
+  (is (some? (#'p/->utc-offset (java.time.Instant/parse "2026-04-29T07:15:00Z"))))
+  (is (some? (#'p/->utc-offset (java.sql.Timestamp.
+                                (.toEpochMilli
+                                 (java.time.Instant/parse
+                                  "2026-04-29T07:15:00Z"))))))
+  (is (nil? (#'p/->utc-offset nil))))

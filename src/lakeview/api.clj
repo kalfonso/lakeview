@@ -1,10 +1,11 @@
 (ns lakeview.api
   "Reitit-ring router for the slice 1 REST surface.
 
-   v1 surface implemented in this PR:
+   v1 surface:
      GET /healthz
      GET /api/v1/catalogs
      GET /api/v1/catalogs/{cid}/tables/{schema}.{table}/health
+     GET /api/v1/catalogs/{cid}/tables/{schema}.{table}/timeline?days=30
      GET /                     -- static landing page (the Health UI)
      GET /assets/*             -- static assets (JS/CSS for the UI)
 
@@ -16,7 +17,8 @@
             [next.jdbc.result-set :as rs]
             [reitit.ring :as ring]
             [lakeview.json :as ljson]
-            [lakeview.persistence :as p]))
+            [lakeview.persistence :as p]
+            [lakeview.timeline :as timeline]))
 
 (defn- problem
   "Build an `application/problem+json` body per `docs/API.md` §1.6."
@@ -147,6 +149,79 @@
                                    (->table-ref tref) ".")
                       :instance (:uri req)})))))))
 
+(def ^:private default-timeline-days 30)
+(def ^:private max-timeline-days 365)
+
+(defn- parse-days
+  "Coerce the `days` query string param to an int in [1, 365]. Returns
+   `:invalid` for non-integer or out-of-range values, `nil` for an
+   absent param (caller substitutes the default)."
+  [s]
+  (cond
+    (nil? s) nil
+    (and (string? s) (.isBlank ^String s)) nil
+    :else
+    (let [n (try (Long/parseLong (str s))
+                 (catch Exception _ nil))]
+      (if (and n (<= 1 n max-timeline-days))
+        (int n)
+        :invalid))))
+
+(defn- query-param
+  "Pluck a single named query-string param without depending on a
+   wrap-params middleware. Reitit's bare router does not parse the
+   query string for us; this function returns nil when the param is
+   absent or empty."
+  [^String qs ^String k]
+  (when (and qs (not (.isEmpty qs)))
+    (let [needle (str k "=")]
+      (some (fn [^String pair]
+              (when (.startsWith pair needle)
+                (subs pair (.length needle))))
+            (.split qs "&")))))
+
+(defn- timeline-handler [{::keys [datasource]}]
+  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+    (let [cat        (find-catalog datasource catalog-id)
+          [schema table] (split-schema-table table-ident)
+          parsed     (parse-days (query-param (:query-string req) "days"))
+          days       (or parsed default-timeline-days)]
+      (cond
+        (or (nil? schema) (nil? table))
+        (problem {:status 400 :title "Invalid table identifier"
+                  :detail (str "Expected `schema.table`, got `" table-ident
+                               "`. Schemas or tables whose names contain "
+                               "`.` are not yet supported in the path "
+                               "form; use ?schema=&table= instead.")
+                  :instance (:uri req)})
+
+        (= :invalid parsed)
+        (problem {:status 400 :title "Invalid `days` parameter"
+                  :detail (str "Expected an integer in [1, "
+                               max-timeline-days "].")
+                  :instance (:uri req)})
+
+        (nil? cat)
+        (problem {:status 404 :title "Catalog not found"
+                  :detail (str "Catalog '" catalog-id "' is not registered.")
+                  :instance (:uri req)})
+
+        :else
+        (let [tref {:catalog (:name cat) :schema schema :table table}
+              rows (p/read-recent-snapshots
+                    datasource
+                    {:table-ref tref :days days})]
+          (if (nil? rows)
+            (problem {:status 404 :title "Table not found"
+                      :detail (str "Table " (->table-ref tref)
+                                   " is not registered.")
+                      :instance (:uri req)})
+            (json-response
+             {:table-ref tref
+              :days      days
+              :snapshots rows
+              :summary   (timeline/analyze rows)})))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -179,7 +254,9 @@
      ;; `{schema}.{table}` joined by a dot, so we capture the whole
      ;; segment as `:table-ident` and split it inside the handler.
      ["/catalogs/:catalog-id/tables/:table-ident/health"
-      {:get (health-handler {::datasource datasource})}]]]
+      {:get (health-handler {::datasource datasource})}]
+     ["/catalogs/:catalog-id/tables/:table-ident/timeline"
+      {:get (timeline-handler {::datasource datasource})}]]]
    {}))
 
 (defn handler
