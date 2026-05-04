@@ -1,5 +1,6 @@
 (ns lakeview.health-test
   (:require [clojure.test :refer [deftest is testing]]
+            [jsonista.core :as json]
             [lakeview.health :as h]))
 
 (def ^:private healthy
@@ -102,3 +103,26 @@
     (let [c (h/small-files-component {:total-files 100 :small-files -5})]
       (is (= 0 (:small-files c)))
       (is (>= (:ratio c) 0.0)))))
+
+(deftest saturated-storage-bloat-is-jsonb-safe
+  (testing "saturated case (current=0, history>0) carries :saturated? flag, no ##Inf"
+    (let [c (h/storage-bloat-component
+             {:current-bytes 0 :all-referenced-bytes 1000000000000})]
+      (is (true? (:saturated? c)))
+      (is (nil? (:multiplier c))
+          "multiplier must not be ##Inf -- jsonista emits the bare 'Infinity' literal which Postgres JSONB rejects")
+      (is (zero? (:score c)))))
+  (testing "non-saturated cases set :saturated? false"
+    (is (false? (:saturated? (h/storage-bloat-component
+                              {:current-bytes 1000 :all-referenced-bytes 5500}))))
+    (is (false? (:saturated? (h/storage-bloat-component
+                              {:current-bytes 0 :all-referenced-bytes 0})))))
+  (testing "score-table output serializes to valid JSON without Infinity/NaN tokens"
+    (let [degenerate {:total-files 0 :small-files 0 :data-files 0 :delete-files 0
+                      :avg-files-per-manifest 0 :manifest-count 0
+                      :current-bytes 0 :all-referenced-bytes 1000000000000}
+          serialized (json/write-value-as-string (h/score-table degenerate))]
+      (is (not (clojure.string/includes? serialized "Infinity"))
+          (str "serialized health score must be valid JSON, got: " serialized))
+      (is (not (clojure.string/includes? serialized "NaN"))
+          (str "serialized health score must be valid JSON, got: " serialized)))))
