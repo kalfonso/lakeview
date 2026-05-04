@@ -49,6 +49,19 @@ trino> SHOW SCHEMAS FROM iceberg;
 trino> SELECT * FROM iceberg.demo.customers$snapshots;
 ```
 
+Run the stack under podman instead of docker by setting `CONTAINER_CMD`
+on any fixture target:
+
+```bash
+make fixture-up CONTAINER_CMD=podman
+make fixture-verify CONTAINER_CMD=podman
+make fixture-trino  CONTAINER_CMD=podman
+```
+
+The default is `docker`; both `<cmd> compose` and `<cmd> exec` paths in
+the Makefile honour the override. The integration tests themselves only
+talk to the fixture over HTTP, so the CLI choice is invisible to them.
+
 ## Topology and data
 
 `khaos/lakehouse-demo.yaml` produces three correlated topics:
