@@ -395,6 +395,7 @@ max 200.
   "all-referenced-bytes": 612000000000,
   "time-travel-bytes": 202000000000,
   "bloat-multiplier": 1.49,
+  "saturated": false,
   "snapshot-count": 87,
   "partitions": [
     {"partition": "{\"day\": \"2026-04-29\"}", "partition_bytes": 14000000000,
@@ -402,6 +403,13 @@ max 200.
   ]
 }
 ```
+
+`saturated` is `true` when `current-bytes = 0` and `all-referenced-bytes > 0`
+(table has no live data but historical snapshots are still retained). In
+that case `bloat-multiplier` is `null` rather than `+Infinity`, because
+`+Infinity` is not a valid JSON token. Clients should render saturated
+tables as effectively-infinite bloat. `bloat-multiplier` is `1.0` when
+both byte counts are zero (truly empty table).
 
 ### 4.4 Schema evolution (PRD view 5)
 

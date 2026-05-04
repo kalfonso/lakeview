@@ -91,17 +91,29 @@
 
    Returns current vs all-referenced bytes (time-travel retention bytes),
    top-N partitions by bytes, and a derived bloat multiplier. Bytes only;
-   dollar-cost attribution is deferred to v2+."
+   dollar-cost attribution is deferred to v2+.
+
+   Saturated case (current = 0, all-referenced > 0): the table has zero
+   live data but historical snapshots are still retained. Mirrors
+   `lakeview.health/storage-bloat-component`: emit `:bloat-multiplier nil`
+   plus `:saturated? true` rather than `##Inf`, because jsonista serializes
+   `##Inf` as the bare `Infinity` token which Postgres JSONB rejects."
   [eng table-ref top-partitions]
   (let [current   (one-row eng (trino/current-storage-bytes-sql table-ref))
         referenced (one-row eng (trino/all-referenced-bytes-sql table-ref))
         cur-bytes (num0 (:current_bytes current))
-        all-bytes (num0 (:all_referenced_bytes referenced))]
+        all-bytes (num0 (:all_referenced_bytes referenced))
+        saturated? (and (zero? cur-bytes) (pos? all-bytes))
+        multiplier (cond
+                     saturated?         nil
+                     (zero? cur-bytes)  1.0
+                     :else              (/ all-bytes (double cur-bytes)))]
     {:table-ref            table-ref
      :current-bytes        cur-bytes
      :all-referenced-bytes all-bytes
      :time-travel-bytes    (max 0 (- all-bytes cur-bytes))
-     :bloat-multiplier     (if (zero? cur-bytes) 1.0 (/ all-bytes (double cur-bytes)))
+     :bloat-multiplier     multiplier
+     :saturated?           saturated?
      :snapshot-count       (num0 (:snapshot_count referenced))
      :partitions           (engine/execute-sql
                             eng
