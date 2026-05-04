@@ -1,0 +1,117 @@
+(ns lakeview.persistence-integration-test
+  "Integration test for `lakeview.persistence` against a real Postgres.
+
+   Auto-skips when Postgres is unreachable on the configured port or
+   `LAKEVIEW_SKIP_INTEGRATION=1` is set. Connection details default to
+   the docker-compose fixture (`postgres:5432` exposed on localhost) and
+   fall back to `LAKEVIEW_PG_URL` if set."
+  (:require [clojure.test :refer [deftest is testing]]
+            [next.jdbc :as jdbc]
+            [lakeview.migrations :as migrations]
+            [lakeview.persistence :as p])
+  (:import (java.util UUID)))
+
+(def ^:private pg-url
+  (or (System/getenv "LAKEVIEW_PG_URL")
+      "jdbc:postgresql://localhost:5432/lakeview?user=lakeview&password=lakeview"))
+
+(defn- pg-reachable? []
+  (try
+    (with-open [_c (java.sql.DriverManager/getConnection pg-url)] true)
+    (catch Exception _ false)))
+
+(defn- skip? []
+  (or (= "1" (System/getenv "LAKEVIEW_SKIP_INTEGRATION"))
+      (not (pg-reachable?))))
+
+(defn- ds []
+  (jdbc/get-datasource {:jdbcUrl pg-url}))
+
+(def ^:private sample-view
+  {:table-ref {:catalog "iceberg" :schema "demo" :table "customers"}
+   :metrics {:total-files 12450 :small-files 8120
+             :total-bytes 1740000000000 ; 1.74e12 BIGINT regression check
+             :small-file-bytes 91234567
+             :data-files 12000 :delete-files 450
+             :partition-count 365
+             :avg-file-size 33121883 :p50-file-size 18004112
+             :manifest-count 311 :avg-files-per-manifest 40.0
+             :total-manifest-bytes 18234556
+             :current-bytes 410000000000
+             :all-referenced-bytes 612000000000
+             :snapshot-count 87}
+   :health {:score 62
+            :weights {:small-files 0.4 :manifest-bloat 0.2
+                      :delete-burden 0.2 :storage-bloat 0.2}
+            :components {:small-files {:score 35 :ratio 0.65
+                                       :small-files 8120 :total-files 12450}
+                         :manifest-bloat {:score 80 :manifest-count 311
+                                          :avg-files-per-manifest 40.0}
+                         :delete-burden {:score 70 :ratio 0.0375
+                                         :delete-files 450 :data-files 12000}
+                         :storage-bloat {:score 50 :multiplier 1.49
+                                         :current-bytes 410000000000
+                                         :all-referenced-bytes 612000000000}}}})
+
+(deftest ^:integration round-trip-health-view
+  (if (skip?)
+    (println "[skip] persistence-round-trip -- Postgres unreachable")
+    (let [ds         (ds)
+          tenant-id  (UUID/randomUUID)
+          tag        (str "it-" (subs (str (UUID/randomUUID)) 0 8))
+          _          (migrations/migrate! {:jdbcUrl pg-url})
+
+          catalog-id (p/upsert-catalog! ds {:tenant-id tenant-id
+                                            :name (str "cat-" tag)
+                                            :type "rest"
+                                            :config {:url "http://example"}})
+          ns-id      (p/upsert-namespace! ds {:catalog-id catalog-id
+                                              :parts ["demo"]})
+          table-ref  (str "iceberg." tag ".customers")
+          table-id   (p/upsert-table! ds {:catalog-id catalog-id
+                                          :namespace-id ns-id
+                                          :name "customers"
+                                          :table-ref table-ref
+                                          :location "s3://test/customers"
+                                          :format-version 2
+                                          :current-snapshot-id 12345
+                                          :current-metadata-location "s3://test/customers/metadata.json"})
+          run        (p/start-scan-run! ds {:tenant-id tenant-id
+                                            :table-id  table-id
+                                            :catalog-id catalog-id
+                                            :engine-id  "trino"})
+          _          (p/write-health-metrics!
+                      ds {:table-id    table-id
+                          :scan-run-id (:id run)
+                          :health-view-result sample-view})
+          _          (p/finish-scan-run! ds {:scan-run-id (:id run)})
+          got        (p/read-latest-health ds {:table-ref {:catalog "iceberg"
+                                                           :schema tag
+                                                           :table "customers"}
+                                               :table-id table-id})]
+
+      (testing "scan-run completed"
+        (is (= "completed" (:status (jdbc/execute-one!
+                                     ds ["SELECT status FROM scan_runs WHERE id = ?"
+                                         (:id run)]
+                                     {:builder-fn next.jdbc.result-set/as-unqualified-kebab-maps})))))
+
+      (testing "round-trip preserves composite score"
+        (is (= 62 (get-in got [:health :score]))))
+
+      (testing "round-trip preserves all whitelisted metrics"
+        (is (= 12450 (get-in got [:metrics :total-files])))
+        (is (= 1740000000000 (get-in got [:metrics :total-bytes])))
+        (is (= 8120 (get-in got [:metrics :small-files]))))
+
+      (testing "BIGINT regression: 1.74e12 not truncated"
+        (is (>= (get-in got [:metrics :total-bytes]) 1700000000000)))
+
+      (testing "round-trip preserves component scores"
+        (is (= 35 (get-in got [:health :components :small-files :score])))
+        (is (= 80 (get-in got [:health :components :manifest-bloat :score])))
+        (is (= 70 (get-in got [:health :components :delete-burden :score])))
+        (is (= 50 (get-in got [:health :components :storage-bloat :score]))))
+
+      (testing "weights round-trip"
+        (is (= 0.4 (get-in got [:health :weights :small-files])))))))

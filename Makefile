@@ -1,4 +1,4 @@
-.PHONY: test repl clean \
+.PHONY: test repl clean run \
         fixture-up fixture-down fixture-clean fixture-deploy fixture-generate \
         fixture-status fixture-verify fixture-trino
 
@@ -7,6 +7,13 @@ test:
 
 repl:
 	clojure -M:test -r
+
+# Boot the slice 1 system (REST API + UI) against the docker fixture.
+# Requires Postgres on localhost:5432 (lakeview/lakeview/lakeview) and
+# the iceberg-rest + trino containers from `make fixture-up`.
+# LAKEVIEW_PROFILE=dev unlocks the fixture default for LAKEVIEW_PG_URL.
+run:
+	LAKEVIEW_PROFILE=dev clojure -M -e "(require 'lakeview.main) (lakeview.main/-main)"
 
 clean:
 	rm -rf target .cpcache
