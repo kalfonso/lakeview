@@ -14,12 +14,15 @@
 
 ;; ----- formatting --------------------------------------------------------
 
+(def ^:private thousands-re
+  (js/RegExp. "\\B(?=(\\d{3})+(?!\\d))" "g"))
+
 (defn fmt-int
   "Comma-thousands a non-negative integer; nil/missing renders as 0."
   [n]
   (let [n (or n 0)]
     (-> (.toString n)
-        (.replace (js/RegExp. "\\B(?=(\\d{3})+(?!\\d))" "g") ","))))
+        (.replace thousands-re ","))))
 
 (defn- safe-pct [num denom]
   (if (or (nil? denom) (zero? denom)) 0
@@ -221,8 +224,10 @@
    (when error (error-banner error))
    (when loading? [:div.banner.banner-info "Loading timeline..."])
    (when response
-     (let [{:keys [snapshots summary]} response]
-       [:div
+     (let [{:keys [snapshots summary]} response
+           stale? (boolean loading?)]
+       [:div {:class (when stale? "is-stale")
+              :aria-busy (when stale? "true")}
         (totals-strip {:summary summary :days (or (:days response) days)})
         [:div.timeline-grid
          (operations-card summary)

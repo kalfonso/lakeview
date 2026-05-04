@@ -11,7 +11,8 @@
 
    Catalog and table are read from `?catalog=&schema=&table=` query
    params so the dev fixture can be opened with a deep link."
-  (:require [reagent.dom.client :as rdom]
+  (:require [clojure.string :as str]
+            [reagent.dom.client :as rdom]
             [re-frame.core :as rf]
             [lakeview.ui.views.health :as health]
             [lakeview.ui.views.timeline :as timeline]))
@@ -65,12 +66,18 @@
 ;; ----- layout ------------------------------------------------------------
 
 (def ^:private tabs
-  "[id label] pairs. Order matches the mockup's table-detail tabs."
-  [[:health    "Health"]
-   [:storage   "Storage"]
-   [:timeline  "Timeline"]
-   [:schema    "Schema"]
-   [:streaming "Streaming"]])
+  "[id label live?] tuples. Order matches the mockup's table-detail tabs.
+   `live?` flips to true once a slice ships its real panel; the sidebar
+   label and the tab-panel dispatch derive from this so adding a slice
+   is a one-liner."
+  [[:health    "Health"    true]
+   [:storage   "Storage"   false]
+   [:timeline  "Timeline"  true]
+   [:schema    "Schema"    false]
+   [:streaming "Streaming" false]])
+
+(def ^:private live-tab-labels
+  (->> tabs (filter (fn [[_ _ live?]] live?)) (map second)))
 
 (defn- placeholder [label]
   [:div.placeholder
@@ -85,7 +92,7 @@
 (defn- tab-strip []
   (let [active @(rf/subscribe [:app/active-tab])]
     [:div.tabs
-     (for [[id label] tabs]
+     (for [[id label _] tabs]
        ^{:key (name id)}
        [:div {:class (str "tab" (when (= id active) " active"))
               :on-click #(rf/dispatch [:app/select-tab id])}
@@ -110,7 +117,7 @@
     [:span.logo-version "v1"]]
    [:div.nav-section
     [:div.nav-label "tools"]
-    [:div.nav-item.active "Health + Timeline"]]
+    [:div.nav-item.active (str/join " + " live-tab-labels)]]
    [:div.sidebar-bottom
     [:div.sync-status [:div.sync-dot] "dev token"]]])
 

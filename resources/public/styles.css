@@ -113,3 +113,4 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .op-other{background:#8b949e}
 .timeline-op-label{display:inline-flex;align-items:center;gap:6px}
 .snapshot-row-op{display:inline-flex;align-items:center;gap:6px}
+.is-stale{opacity:.55;transition:opacity 120ms ease-in}
