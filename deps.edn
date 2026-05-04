@@ -22,7 +22,22 @@
          software.amazon.awssdk/sts       {:mvn/version "2.28.21"}
 
          ;; Trino JDBC engine
-         io.trino/trino-jdbc              {:mvn/version "468"}}
+         io.trino/trino-jdbc              {:mvn/version "468"}
+
+         ;; Iceberg REST catalog adapter (lakeview.catalog.rest).
+         ;; iceberg-aws supplies S3FileIO when the warehouse is on S3-
+         ;; compatible storage (real AWS, MinIO/ministack, R2). Pinned
+         ;; to 1.10.1 to match the test-fixture image (apache/iceberg-
+         ;; rest-fixture + iceberg-kafka-connect).
+         org.apache.iceberg/iceberg-core  {:mvn/version "1.10.1"}
+         org.apache.iceberg/iceberg-aws   {:mvn/version "1.10.1"}
+         software.amazon.awssdk/s3        {:mvn/version "2.28.21"}
+         ;; iceberg-aws references kms.EncryptionAlgorithmSpec in
+         ;; AwsProperties' static init even when only S3FileIO is used;
+         ;; the kms module is declared `optional` in iceberg-aws's POM
+         ;; so it must be pulled in explicitly here. (sts is already
+         ;; pulled in above for the Glue adapter.)
+         software.amazon.awssdk/kms       {:mvn/version "2.28.21"}}
  :aliases
  {:test {:extra-paths ["test"]
          :extra-deps  {io.github.cognitect-labs/test-runner
