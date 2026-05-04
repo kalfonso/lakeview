@@ -127,13 +127,25 @@
   (fn [_req] (json-response {:status "ok"})))
 
 (defn- index-handler
-  "Serve the static slice-1 Health UI page. Located at the conventional
-   `resources/public/index.html`."
+  "Serve the slice-1 SPA shell. The body is a `<div id=\"app\">` plus a
+   script tag for `/js/main.js`; the ClojureScript bundle (built via
+   `make ui-release`) is what actually renders the Health tab."
   [_deps]
   (let [body (slurp (io/resource "public/index.html"))]
     (fn [_req]
       {:status 200
        :headers {"Content-Type" "text/html; charset=utf-8"}
+       :body body})))
+
+(defn- static-resource-handler
+  "Serve a single classpath resource as `content-type`. Used for the
+   small handful of top-level static files (`/styles.css`) that don't
+   fit a directory-served prefix like `/js/*`."
+  [resource-path content-type]
+  (let [body (slurp (io/resource resource-path))]
+    (fn [_req]
+      {:status 200
+       :headers {"Content-Type" content-type}
        :body body})))
 
 (defn router
@@ -147,6 +159,8 @@
   (ring/router
    [["/healthz" {:get (healthz-handler deps)}]
     ["/" {:get (index-handler deps)}]
+    ["/styles.css" {:get (static-resource-handler "public/styles.css"
+                                                  "text/css; charset=utf-8")}]
     ["/api/v1" {:middleware [[wrap-bearer-token auth]]}
      ["/catalogs" {:get (list-catalogs-handler {::datasource datasource})}]
      ["/catalogs/:catalog-id/tables/:schema.:table/health"
@@ -154,12 +168,18 @@
    {}))
 
 (defn handler
-  "Top-level handler: router + 404 default for unmatched routes + a
-   classpath-asset path for `/assets/*`."
+  "Top-level handler: router + 404 default for unmatched routes + the
+   static-asset paths used by the slice-1 ClojureScript Health tab.
+
+   `/js/*` serves the shadow-cljs release bundle written to
+   `resources/public/js/` by `make ui-release`; `/styles.css` serves
+   the panel CSS extracted from `mockups/lakeview_ui.html`. Both come
+   from classpath resources so the uberjar carries them."
   [deps]
   (ring/ring-handler
    (router deps)
    (ring/routes
+    (ring/create-resource-handler {:path "/js"     :root "public/js"})
     (ring/create-resource-handler {:path "/assets" :root "public/assets"})
     (ring/create-default-handler
      {:not-found (fn [req]

@@ -149,8 +149,22 @@
           (is (= [] (:items body)))
           (is (nil? (:next-cursor body))))))))
 
-(deftest ^:unit serves-static-index
+(deftest ^:unit serves-spa-shell
+  ;; Slice 1 issue #40: `/` returns the SPA shell that mounts the
+  ;; ClojureScript Health tab. The shell must reference both the
+  ;; mount point (`<div id="app">`) and the cljs bundle so the
+  ;; UI renders against a real backend without manual page surgery.
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
         r (h {:request-method :get :uri "/"})]
     (is (= 200 (:status r)))
-    (is (.contains ^String (:body r) "LakeView"))))
+    (is (.contains ^String (:body r) "id=\"app\""))
+    (is (.contains ^String (:body r) "/js/main.js"))))
+
+(deftest ^:unit serves-styles-css
+  ;; The Health-panel CSS is shared between mockup and Reagent UI;
+  ;; the SPA shell loads it at `/styles.css`.
+  (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
+        r (h {:request-method :get :uri "/styles.css"})]
+    (is (= 200 (:status r)))
+    (is (= "text/css; charset=utf-8" (get-in r [:headers "Content-Type"])))
+    (is (.contains ^String (:body r) ".health-grid"))))
