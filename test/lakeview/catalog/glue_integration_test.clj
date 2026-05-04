@@ -1,20 +1,19 @@
 (ns lakeview.catalog.glue-integration-test
   "Integration tests that exercise the Glue catalog adapter against a
-   LocalStack-compatible Glue endpoint (the docker-compose `ministack`
-   service with `SERVICES=...,glue` enabled).
+   LocalStack-compatible Glue endpoint (the docker-compose `moto-glue`
+   service on port 4567).
 
-   These tests gate on `LAKEVIEW_GLUE_ENDPOINT` (defaults to
-   http://localhost:4566). Set `LAKEVIEW_SKIP_INTEGRATION=1` to opt
-   out even when the endpoint is reachable. We skip silently rather
-   than fail when the endpoint is unreachable, matching the REST
-   integration test pattern: contributors who haven't pulled the
-   fixture should not be blocked.
+   Gating: `LAKEVIEW_SKIP_INTEGRATION=1` opts out (unit-test loop).
+   Otherwise the test connects to `LAKEVIEW_GLUE_ENDPOINT` (default
+   http://localhost:4567) and FAILS if unreachable -- per CLAUDE.md
+   `Testing` section, integration tests are mandatory and must
+   actually run, not silently no-op.
 
    The Glue API surface we exercise is small (CreateDatabase,
    CreateTable via GlueCatalog, GetDatabases, GetTables, GetTable);
-   if the chosen LocalStack-compatible image supports those, the test
-   runs. AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are honored from
-   the JVM env; the test sets `aws.accessKeyId`/`aws.secretKey` system
+   any LocalStack-compatible image that implements those works.
+   AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are honored from the
+   JVM env; the test sets `aws.accessKeyId`/`aws.secretKey` system
    properties as a belt-and-braces fallback for the underlying SDK."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -64,8 +63,12 @@
     (println "[glue-integration] LAKEVIEW_SKIP_INTEGRATION set, skipping")
 
     (not (endpoint-reachable? (glue-endpoint)))
-    (println (format "[glue-integration] Glue endpoint unreachable at %s, skipping"
-                     (glue-endpoint)))
+    (is false (format (str "Glue endpoint unreachable at %s. Bring the "
+                           "fixture up with `make fixture-up-glue` (or set "
+                           "LAKEVIEW_GLUE_ENDPOINT), or set "
+                           "LAKEVIEW_SKIP_INTEGRATION=1 to run unit tests "
+                           "only.")
+                      (glue-endpoint)))
 
     :else
     (body-fn)))
