@@ -4,11 +4,17 @@
    Slice 1 ships only the Health tab live; Storage/Timeline/Schema/
    Streaming render placeholder panels so the layout is testable
    end-to-end without expanding scope (per issue #40 'Out of scope').
+   Slice 2 adds the live Timeline tab (issue #55) reusing the same
+   re-frame skeleton; switching tabs lazy-fetches the data and caches
+   it under a per-tab namespace so re-selecting a previously-loaded
+   tab is instant.
+
    Catalog and table are read from `?catalog=&schema=&table=` query
    params so the dev fixture can be opened with a deep link."
   (:require [reagent.dom.client :as rdom]
             [re-frame.core :as rf]
-            [lakeview.ui.views.health :as health]))
+            [lakeview.ui.views.health :as health]
+            [lakeview.ui.views.timeline :as timeline]))
 
 (def ^:private default-table-ref
   "Hard-coded fallback for the local test-fixture (test-fixture/README.md).
@@ -34,9 +40,24 @@
    {:active-tab :health
     :table-ref  table-ref}))
 
-(rf/reg-event-db
+(defn- fetch-event-for
+  "Tab switch dispatches a `:<tab>/fetch` event when one exists. Reuse
+   prevents the explicit-cond ladder from sprawling as more slices land."
+  [tab table-ref]
+  (case tab
+    :health   [:health/fetch table-ref]
+    :timeline [:timeline/fetch table-ref]
+    nil))
+
+(rf/reg-event-fx
  :app/select-tab
- (fn [db [_ tab]] (assoc db :active-tab tab)))
+ (fn [{:keys [db]} [_ tab]]
+   (let [table-ref (:table-ref db)
+         tab-key   (case tab :health :health/state :timeline :timeline/state nil)
+         loaded?   (and tab-key (some? (get-in db [tab-key :response])))]
+     (cond-> {:db (assoc db :active-tab tab)}
+       (and (not loaded?) (fetch-event-for tab table-ref))
+       (assoc :fx [[:dispatch (fetch-event-for tab table-ref)]])))))
 
 (rf/reg-sub :app/active-tab (fn [db _] (:active-tab db)))
 (rf/reg-sub :app/table-ref  (fn [db _] (:table-ref db)))
@@ -57,7 +78,8 @@
 
 (defn- tab-panel [active]
   (case active
-    :health [health/live-panel]
+    :health   [health/live-panel]
+    :timeline [timeline/live-panel]
     [placeholder (some (fn [[k l]] (when (= k active) l)) tabs)]))
 
 (defn- tab-strip []
@@ -88,7 +110,7 @@
     [:span.logo-version "v1"]]
    [:div.nav-section
     [:div.nav-label "tools"]
-    [:div.nav-item.active "Health (slice 1)"]]
+    [:div.nav-item.active "Health + Timeline"]]
    [:div.sidebar-bottom
     [:div.sync-status [:div.sync-dot] "dev token"]]])
 

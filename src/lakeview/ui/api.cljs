@@ -1,8 +1,9 @@
 (ns lakeview.ui.api
   "Thin fetch wrapper for the LakeView REST API plus the re-frame
-   `:fetch-health` effect. Tokens follow #39's dev-stub: read from a
-   `?token=` query string on first load and cached in `sessionStorage`
-   under `lakeview-token`. Real OIDC is out of slice 1 scope.
+   `:fetch-health` and `:fetch-timeline` effects. Tokens follow #39's
+   dev-stub: read from a `?token=` query string on first load and cached
+   in `sessionStorage` under `lakeview-token`. Real OIDC is out of slice
+   1/2 scope.
 
    TODO(slice-2 OIDC): replace this dev-stub end-to-end. Tracking
    in issue #46 (audit Medium item, PR #45). Until then,
@@ -26,13 +27,23 @@
     (or from-query
         (some-> js/sessionStorage (.getItem token-key) not-empty))))
 
-(defn health-url
+(defn- table-base-url
   [{:keys [catalog-id schema table]}]
   (str "/api/v1/catalogs/" (js/encodeURIComponent catalog-id)
        "/tables/"
        (js/encodeURIComponent schema) "."
-       (js/encodeURIComponent table)
-       "/health"))
+       (js/encodeURIComponent table)))
+
+(defn health-url
+  [table-ref]
+  (str (table-base-url table-ref) "/health"))
+
+(defn timeline-url
+  "GET URL for `/api/v1/.../timeline?days=N`. `days` is optional; when
+   nil the server defaults per docs/API.md §4.2."
+  [table-ref days]
+  (cond-> (str (table-base-url table-ref) "/timeline")
+    days (str "?days=" days)))
 
 (defn- request-headers []
   (let [h #js {"Accept" "application/json"}]
@@ -49,12 +60,8 @@
                                     (and body (aget body "title"))
                                     "fetch failed")}))))
 
-(defn fetch-health!
-  "Issue GET /health and dispatch `on-success`/`on-error` re-frame events
-   with the parsed body. Errors carry `:status` and `:detail` so the UI
-   can render an RFC7807 message verbatim."
-  [{:keys [table-ref on-success on-error]}]
-  (-> (js/fetch (health-url table-ref) #js {:headers (request-headers)})
+(defn- fetch! [url on-success on-error]
+  (-> (js/fetch url #js {:headers (request-headers)})
       (.then (fn [^js resp]
                (.then (.json resp)
                       (fn [body] (handle-response resp body on-success on-error))
@@ -64,4 +71,18 @@
                                    {:status 0
                                     :detail (or (some-> err .-message) "network error")}))))))
 
-(rf/reg-fx :fetch-health fetch-health!)
+(defn fetch-health!
+  "Issue GET /health and dispatch `on-success`/`on-error` re-frame events
+   with the parsed body. Errors carry `:status` and `:detail` so the UI
+   can render an RFC7807 message verbatim."
+  [{:keys [table-ref on-success on-error]}]
+  (fetch! (health-url table-ref) on-success on-error))
+
+(defn fetch-timeline!
+  "Issue GET /timeline?days=N and dispatch the result. Mirrors
+   `fetch-health!`: same auth, same error decoding."
+  [{:keys [table-ref days on-success on-error]}]
+  (fetch! (timeline-url table-ref days) on-success on-error))
+
+(rf/reg-fx :fetch-health   fetch-health!)
+(rf/reg-fx :fetch-timeline fetch-timeline!)
