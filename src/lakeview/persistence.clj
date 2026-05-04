@@ -26,10 +26,11 @@
    `snapshots` table from migration 002, deduped by the
    `(table_id, snapshot_id)` UNIQUE constraint."
   (:require [clojure.string :as str]
+            [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [jsonista.core :as json])
-  (:import (java.time Instant OffsetDateTime ZoneOffset)
+  (:import (java.time Instant LocalDateTime OffsetDateTime ZoneOffset)
            (org.postgresql.util PGobject)))
 
 (set! *warn-on-reflection* true)
@@ -259,6 +260,23 @@
   [op]
   (when (and op (snapshot-allowed-operations op)) op))
 
+(defn- parse-committed-string
+  "Best-effort parse of a `:committed_at` String. Trino's JDBC driver
+   returns a Timestamp/Instant in production, but test fixtures and
+   future engines may hand back any of three textual forms:
+     - `2026-04-29T07:15:00Z`         (ISO_INSTANT)
+     - `2026-04-29T07:15:00+00:00`    (ISO_OFFSET_DATE_TIME)
+     - `2026-04-29 07:15:00`          (Postgres-text style, naive UTC)
+   Returns nil when none of the three formats apply."
+  ^OffsetDateTime [^String s]
+  (or (try (OffsetDateTime/ofInstant (Instant/parse s) ZoneOffset/UTC)
+           (catch Exception _ nil))
+      (try (OffsetDateTime/parse s)
+           (catch Exception _ nil))
+      (try (-> (LocalDateTime/parse (str/replace s \space \T))
+               (.atOffset ZoneOffset/UTC))
+           (catch Exception _ nil))))
+
 (defn- ->utc-offset
   "Coerce a `:committed_at` value into the OffsetDateTime that the
    `committed_at TIMESTAMPTZ` column expects, regardless of whether the
@@ -273,7 +291,7 @@
     (instance? java.sql.Timestamp v)
     (OffsetDateTime/ofInstant (.toInstant ^java.sql.Timestamp v) ZoneOffset/UTC)
     (string? v)
-    (OffsetDateTime/ofInstant (Instant/parse ^String v) ZoneOffset/UTC)))
+    (parse-committed-string v)))
 
 (defn- ->iso-string
   "Render a time-like value to ISO-8601 UTC for storage in the JSONB
@@ -307,12 +325,15 @@
    `summary` JSONB stores the row verbatim (snake_case keys, ISO-8601
    strings for timestamps). Break-out columns: `committed_at`,
    `operation`, `engine_name`, `schema_id`. Returns
-   `{:rows-written N :rows-seen M}` where written counts the rows the
-   ON CONFLICT clause actually inserted (a re-run reports 0).
+   `{:rows-written N :rows-seen M :rows-skipped K}` where written counts
+   the rows the ON CONFLICT clause actually inserted (a re-run reports 0)
+   and skipped counts rows dropped because of missing/unparseable inputs.
 
    Skips rows whose `:committed_at` is missing or unparseable -- the
    column is NOT NULL and there is no useful interpretation for a
-   timeline entry without a timestamp."
+   timeline entry without a timestamp. Each skipped row is logged at
+   WARN level and counted under `:rows-skipped` so partial-fixture
+   issues surface instead of silently shrinking the timeline."
   [ds {:keys [table-id rows]}]
   (let [sql (str "INSERT INTO snapshots "
                  "  (table_id, snapshot_id, parent_snapshot_id, "
@@ -321,13 +342,26 @@
                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                  "ON CONFLICT (table_id, snapshot_id) DO NOTHING "
                  "RETURNING id")
-        n   (atom 0)
-        seen (atom 0)]
+        n       (atom 0)
+        seen    (atom 0)
+        skipped (atom 0)]
     (jdbc/with-transaction [tx ds]
       (doseq [r rows]
         (swap! seen inc)
-        (when-let [committed (->utc-offset (:committed_at r))]
-          (when-let [snap-id (:snapshot_id r)]
+        (let [committed (->utc-offset (:committed_at r))
+              snap-id   (:snapshot_id r)]
+          (cond
+            (nil? committed)
+            (do (swap! skipped inc)
+                (log/warnf "upsert-snapshots! skipping table=%s snapshot=%s: unparseable committed_at=%s"
+                           table-id snap-id (pr-str (:committed_at r))))
+
+            (nil? snap-id)
+            (do (swap! skipped inc)
+                (log/warnf "upsert-snapshots! skipping table=%s row=%s: missing snapshot_id"
+                           table-id @seen))
+
+            :else
             (let [res (jdbc/execute-one!
                        tx
                        [sql
@@ -341,7 +375,7 @@
                         (->jsonb (normalize-summary r))]
                        opts)]
               (when res (swap! n inc)))))))
-    {:rows-written @n :rows-seen @seen}))
+    {:rows-written @n :rows-seen @seen :rows-skipped @skipped}))
 
 (defn read-recent-snapshots
   "Fetch snapshot rows for a table within the last `days` days, ordered

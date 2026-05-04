@@ -118,6 +118,21 @@
                                   "2026-04-29T07:15:00Z"))))))
   (is (nil? (#'p/->utc-offset nil))))
 
+(deftest ^:unit ->utc-offset-accepts-offset-and-naive-string-forms
+  ;; #59 Medium: fixtures and future engines may hand back non-ISO_INSTANT
+  ;; strings. All three forms must coerce to the same UTC OffsetDateTime
+  ;; so rows are not silently dropped at upsert time.
+  (let [expected (java.time.OffsetDateTime/of
+                  2026 4 29 7 15 0 0 java.time.ZoneOffset/UTC)]
+    (testing "ISO_INSTANT (Z suffix)"
+      (is (= expected (#'p/->utc-offset "2026-04-29T07:15:00Z"))))
+    (testing "ISO_OFFSET_DATE_TIME (+00:00 suffix)"
+      (is (= expected (#'p/->utc-offset "2026-04-29T07:15:00+00:00"))))
+    (testing "Postgres-text style (space separator, naive UTC)"
+      (is (= expected (#'p/->utc-offset "2026-04-29 07:15:00"))))
+    (testing "garbage string yields nil, not an exception"
+      (is (nil? (#'p/->utc-offset "not-a-timestamp"))))))
+
 (deftest ^:unit ->iso-string-renders-timestamp-as-iso8601
   ;; #59 High regression guard. read-recent-snapshots renders the
   ;; TIMESTAMPTZ column via ->iso-string; the timeline parser then

@@ -26,8 +26,15 @@
   "Discriminator INT4 for advisory-lock slot 2 when scan-kind is not
    `:health`. Chosen well above any plausible `catalog-id` or `table-id`
    value (NFR caps: 50 catalogs, 5000 tables) so the lock space cannot
-   collide with the health-scan key `(catalog-id, table-id)`."
-  {:timeline (unchecked-int 0x40000002)})
+   collide with the health-scan key `(catalog-id, table-id)`.
+
+   Codes are pre-allocated for all five PRD views so each slice's
+   advisory-lock keyspace is visible at a glance. Adding a new
+   non-health kind is a one-liner here; do not pick ad-hoc codes."
+  {:timeline (unchecked-int 0x40000002)
+   :storage  (unchecked-int 0x40000003)
+   :debt     (unchecked-int 0x40000004)
+   :schema   (unchecked-int 0x40000005)})
 
 (defn- advisory-key
   "Pack the lock key into the `(int4, int4)` pair `pg_try_advisory_lock`
@@ -102,7 +109,8 @@
     {:status :ok
      :scan-run-id (:id run)
      :rows-written (:rows-written res)
-     :rows-seen   (:rows-seen res)}))
+     :rows-seen    (:rows-seen res)
+     :rows-skipped (:rows-skipped res)}))
 
 (defn scan-once!
   "Run one scan cycle for `table-ref`, end-to-end:
