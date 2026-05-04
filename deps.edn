@@ -22,8 +22,12 @@
          software.amazon.awssdk/glue      {:mvn/version "2.28.21"}
          software.amazon.awssdk/sts       {:mvn/version "2.28.21"}
 
-         ;; Trino JDBC engine
+         ;; Trino JDBC engine + connection pool. HikariCP is not pulled
+         ;; in transitively by next.jdbc; declare it explicitly so the
+         ;; engine can build a pooled `javax.sql.DataSource` bounded at
+         ;; the scanner concurrency cap.
          io.trino/trino-jdbc              {:mvn/version "468"}
+         com.zaxxer/HikariCP              {:mvn/version "5.1.0"}
 
          ;; Iceberg REST catalog adapter (lakeview.catalog.rest).
          ;; iceberg-aws supplies S3FileIO when the warehouse is on S3-
