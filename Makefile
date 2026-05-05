@@ -1,6 +1,7 @@
 .PHONY: test repl clean run \
-        fixture-up fixture-down fixture-clean fixture-deploy fixture-generate \
-        fixture-status fixture-verify fixture-trino
+        fixture-up fixture-up-glue fixture-down fixture-clean fixture-deploy fixture-generate \
+        fixture-status fixture-verify fixture-trino \
+        ui-dev ui-release ui-test
 
 test:
 	clojure -X:test
@@ -16,7 +17,23 @@ run:
 	LAKEVIEW_PROFILE=dev clojure -M -e "(require 'lakeview.main) (lakeview.main/-main)"
 
 clean:
-	rm -rf target .cpcache
+	rm -rf target .cpcache .shadow-cljs resources/public/js
+
+# ---------- ClojureScript UI (slice 1 Health tab; issue #40) ----------
+# `make ui-dev`     - hot-reload watch + dev http on :8280, paired
+#                     with the REST backend from #39.
+# `make ui-release` - production-style minified bundle into
+#                     resources/public/js (served by the backend).
+# `make ui-test`    - one-shot node-test run for the panel renderer.
+
+ui-dev:
+	npx shadow-cljs watch app
+
+ui-release:
+	npx shadow-cljs release app
+
+ui-test:
+	npx shadow-cljs compile test
 
 # ---------- Test fixture (docker-compose Iceberg lakehouse) ----------
 # See test-fixture/README.md for what runs and how the slices use it.
@@ -32,6 +49,12 @@ COMPOSE := $(CONTAINER_CMD) compose -f $(FIXTURE)/docker-compose.yml
 
 fixture-up:
 	$(COMPOSE) up -d --build
+
+# Brings up the optional moto Glue endpoint (port 4567) used by
+# `lakeview.catalog.glue-integration-test`. Skipped by default because
+# Glue is not part of the core ingest path.
+fixture-up-glue:
+	$(COMPOSE) --profile glue up -d moto-glue moto-glue-setup
 
 fixture-down:
 	$(COMPOSE) down
