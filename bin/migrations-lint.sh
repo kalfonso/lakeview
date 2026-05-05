@@ -5,7 +5,7 @@
 #   1. File naming follows NNN-kebab-name.{up,down}.sql
 #   2. Each up.sql has a matching down.sql with the same prefix+name
 #   3. Numeric IDs are dense (no gaps starting at 001)
-#   4. Each up.sql contains at least one CREATE or DO statement
+#   4. Each up.sql contains at least one CREATE, ALTER, or DO statement
 #   5. Each down.sql contains at least one DROP, ALTER, or DO statement
 #
 # Exits non-zero on any failure. Outputs a single status line per
@@ -54,8 +54,8 @@ for f in "${ups[@]}"; do
         continue
     fi
 
-    if ! grep -qiE '\b(CREATE|DO)\b' "$f"; then
-        fail "$f has no CREATE or DO statement"
+    if ! grep -qiE '\b(CREATE|ALTER|DO)\b' "$f"; then
+        fail "$f has no CREATE, ALTER, or DO statement"
         continue
     fi
 
