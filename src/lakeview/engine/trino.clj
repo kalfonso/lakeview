@@ -7,16 +7,32 @@
 
    Per `docs/API.md` §4.2: snapshot rows preserve snake_case column
    names (matching the engine's metadata view shape); analytics layers
-   re-key to kebab-case downstream."
+   re-key to kebab-case downstream.
+
+   The engine wraps a HikariCP connection pool bounded at 4 by default,
+   matching the scanner concurrency cap (DESIGN.md §6 + `lakeview.scanner`)
+   so a single engine handle is safe to share across slice scans."
   (:require [clojure.string :as str]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [lakeview.engine :as engine])
-  (:import (java.io Closeable)
-           (java.sql Connection)
+  (:import (com.zaxxer.hikari HikariConfig HikariDataSource)
+           (java.io Closeable)
            (java.util Properties)))
 
 (set! *warn-on-reflection* true)
+
+(def ^:const default-max-pool-size
+  "Default HikariCP `maximumPoolSize`. Matches the scanner concurrency
+   cap so a single engine handle can serve every concurrent slice scan
+   without queuing on the pool. Override per-engine via `:max-pool-size`."
+  4)
+
+(def ^:const default-connection-timeout-ms
+  "Default HikariCP `connectionTimeout`. Trino accepts SQL traffic over
+   HTTP, so the upper bound here is the Trino HTTP read timeout, not a
+   socket-connect timeout. 30s is HikariCP's own default."
+  30000)
 
 (defn- ^Properties build-properties
   "Translate a connection-config map into a JDBC Properties object.
@@ -97,30 +113,45 @@
           catalog (str "/" catalog)
           (and catalog schema) (str "/" schema)))))
 
+(defn- ^HikariDataSource make-pool
+  "Build a HikariCP-backed `javax.sql.DataSource` for Trino.
+
+   Options on `config`:
+     :max-pool-size           cap on concurrent connections
+                              (default `default-max-pool-size`)
+     :connection-timeout-ms   how long acquire waits before failing
+                              (default `default-connection-timeout-ms`)
+     :pool-name               JMX/metrics pool name (default \"lakeview-trino\")
+
+   `initializationFailTimeout` is set to -1 so pool construction does not
+   block on a successful first connection; we want construction to return
+   immediately and surface failures lazily on the first `execute-sql` call."
+  [{:keys [max-pool-size connection-timeout-ms pool-name]
+    :or   {max-pool-size         default-max-pool-size
+           connection-timeout-ms default-connection-timeout-ms
+           pool-name             "lakeview-trino"}
+    :as   config}]
+  (let [url   (jdbc-url config)
+        props (build-properties config)
+        cfg   (doto (HikariConfig.)
+                (.setJdbcUrl url)
+                (.setMaximumPoolSize (int max-pool-size))
+                (.setConnectionTimeout (long connection-timeout-ms))
+                (.setPoolName pool-name)
+                (.setInitializationFailTimeout -1)
+                (.setDataSourceProperties props))]
+    (HikariDataSource. cfg)))
+
 (defn engine
   "Build a `TrinoEngine` from a config map.
 
    Required keys: :user (string), and either :url or :host.
    Optional keys: :id (defaults to :trino), :password, :ssl, :port,
-   :catalog, :schema, :session-properties.
+   :catalog, :schema, :session-properties, :max-pool-size,
+   :connection-timeout-ms, :pool-name.
 
    Returns a record satisfying `lakeview.engine/QueryEngine` and
-   `java.io.Closeable`."
+   `java.io.Closeable`. Closing the engine closes the underlying
+   HikariCP pool and is idempotent."
   [{:keys [id] :or {id :trino} :as config}]
-  (let [url   (jdbc-url config)
-        props (build-properties config)
-        ;; next.jdbc's `get-datasource` does not accept a `:properties`
-        ;; map directly -- the Trino JDBC driver receives it as an
-        ;; unknown connection property named "properties". Wrap a
-        ;; bespoke `javax.sql.DataSource` that calls
-        ;; `DriverManager/getConnection(url, props)` instead.
-        ds    (reify javax.sql.DataSource
-                (getConnection [_]
-                  (java.sql.DriverManager/getConnection url props))
-                (getConnection [_ user pwd]
-                  (let [p (Properties.)]
-                    (.putAll p props)
-                    (.setProperty p "user" user)
-                    (when pwd (.setProperty p "password" pwd))
-                    (java.sql.DriverManager/getConnection url p))))]
-    (->TrinoEngine id ds (atom false))))
+  (->TrinoEngine id (make-pool config) (atom false)))

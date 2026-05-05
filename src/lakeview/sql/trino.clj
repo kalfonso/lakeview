@@ -148,10 +148,16 @@
 (defn distinct-schema-ids-sql
   "Schema IDs observed across the snapshot history (oldest first).
 
-   Schema field details require an Iceberg-Java `loadTable` call;
-   this query just enumerates the IDs."
+   Trino's `$snapshots` view does not expose a top-level `schema_id`
+   column; the value (when present) is carried in `summary['schema-id']`.
+   Writers vary: Spark/Trino populate it on append/overwrite commits,
+   Kafka Connect Iceberg sinks typically do not, in which case the
+   result set is empty. Schema field details require an Iceberg-Java
+   `loadTable` call; this query just enumerates the IDs."
   [table-ref]
   (str
-   "SELECT DISTINCT schema_id\n"
+   "SELECT DISTINCT TRY_CAST(element_at(summary, 'schema-id') AS INTEGER)"
+   " AS schema_id\n"
    "FROM " (qualify table-ref "snapshots") "\n"
+   "WHERE element_at(summary, 'schema-id') IS NOT NULL\n"
    "ORDER BY schema_id"))

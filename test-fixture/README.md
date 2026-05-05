@@ -15,6 +15,7 @@ trimmed to the services LakeView needs.
 | `iceberg-rest` | 8181 | `apache/iceberg-rest-fixture` REST catalog |
 | `kafka-connect` | 8083 | Hosts `iceberg-kafka-connect` sinks |
 | `trino` | 8080 | Reference engine; also LakeView's own query engine target |
+| `moto-glue` | 4567 | Glue API emulator via [moto](https://github.com/getmoto/moto) (opt-in: `make fixture-up-glue`) |
 
 `khaos` is invoked from the host (via the bundled `scripts/run-khaos.sh`
 into a local venv) and writes Avro records to the cluster.
@@ -33,6 +34,19 @@ make fixture-deploy                   # create Iceberg tables + deploy sink conn
 make fixture-generate DURATION=60     # produce 60s of avro records
 make fixture-verify                   # ps + connector list + row counts
 ```
+
+Optional Glue endpoint (only if you want to run the Glue catalog
+integration test):
+
+```bash
+make fixture-up-glue                  # starts moto-glue on :4567 (S3 + Glue)
+LAKEVIEW_GLUE_ENDPOINT=http://localhost:4567 \
+LAKEVIEW_S3_ENDPOINT=http://localhost:4567 \
+  make test
+```
+
+Moto's port 5000 is mapped to host 4567; Moto serves both Glue v2 and
+S3 from the same endpoint, so both env vars point at the same URL.
 
 Tear down:
 
