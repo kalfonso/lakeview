@@ -2,7 +2,7 @@
   "Query engine connector protocol.
 
    A query engine runs SQL produced by lakeview.sql.* against Iceberg
-   metadata views ($files, $snapshots, $manifests, $all_data_files, ...)
+   metadata views ($files, $snapshots, $manifests, ...)
    and returns rows as plain Clojure maps. v1 engines: Trino, Athena,
    Spark, Snowflake, Databricks SQL (DESIGN.md §6.1).
 

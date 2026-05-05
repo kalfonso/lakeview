@@ -5,8 +5,10 @@
    Adapters for other engines (Snowflake, Athena, Spark) translate from these.
 
    Iceberg metadata views used:
-     $files, $snapshots, $all_data_files, $manifests
-   See https://iceberg.apache.org/docs/latest/spark-queries/#inspecting-tables")
+     $files, $snapshots, $manifests
+   See https://trino.io/docs/current/connector/iceberg.html#metadata-tables.
+   Trino does not expose `$all_data_files` (Spark-only); cross-snapshot
+   bytes are approximated via `$snapshots.summary['total-files-size']`.")
 
 (def ^:const small-file-threshold-bytes
   "Files below this size count toward small-file debt. 32 MiB matches the
@@ -85,12 +87,22 @@
    "WHERE content = 0"))
 
 (defn all-referenced-bytes-sql
-  "Bytes referenced across all retained snapshots (time-travel cost)."
+  "Bytes referenced across retained snapshots (time-travel retention).
+
+   Trino has no `$all_data_files`/`$all_files` view. We approximate via the
+   per-snapshot `summary['total-files-size']` value (data + delete file
+   bytes) and take the maximum across retained snapshots. This is a lower
+   bound on the union of files pinned by any snapshot but a sound input
+   for the storage-bloat ratio: time-travel-bytes never goes negative and
+   bloat-multiplier never falls below 1.0. Exact bytes need direct
+   metadata reads (deferred to v3 per DESIGN.md §6)."
   [table-ref]
   (str
-   "SELECT COALESCE(SUM(file_size_in_bytes), 0) AS all_referenced_bytes,\n"
-   "  COUNT(DISTINCT snapshot_id) AS snapshot_count\n"
-   "FROM " (qualify table-ref "all_data_files")))
+   "SELECT\n"
+   "  COALESCE(MAX(TRY_CAST(element_at(summary, 'total-files-size')"
+   " AS BIGINT)), 0) AS all_referenced_bytes,\n"
+   "  COUNT(*) AS snapshot_count\n"
+   "FROM " (qualify table-ref "snapshots")))
 
 (defn partition-cost-sql
   "Top `limit` partitions by stored bytes for the current snapshot."
@@ -134,10 +146,16 @@
 (defn distinct-schema-ids-sql
   "Schema IDs observed across the snapshot history (oldest first).
 
-   Schema field details require an Iceberg-Java `loadTable` call;
-   this query just enumerates the IDs."
+   Trino's `$snapshots` view does not expose a top-level `schema_id`
+   column; the value (when present) is carried in `summary['schema-id']`.
+   Writers vary: Spark/Trino populate it on append/overwrite commits,
+   Kafka Connect Iceberg sinks typically do not, in which case the
+   result set is empty. Schema field details require an Iceberg-Java
+   `loadTable` call; this query just enumerates the IDs."
   [table-ref]
   (str
-   "SELECT DISTINCT schema_id\n"
+   "SELECT DISTINCT TRY_CAST(element_at(summary, 'schema-id') AS INTEGER)"
+   " AS schema_id\n"
    "FROM " (qualify table-ref "snapshots") "\n"
+   "WHERE element_at(summary, 'schema-id') IS NOT NULL\n"
    "ORDER BY schema_id"))

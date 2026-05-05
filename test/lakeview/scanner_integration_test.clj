@@ -38,7 +38,7 @@
       (.contains ^String sql "manifests")
       [{:manifest_count 311 :avg_files_per_manifest 40.0
         :total_manifest_bytes 18234556}]
-      (.contains ^String sql "all_data_files")
+      (.contains ^String sql "'total-files-size'")
       [{:all_referenced_bytes 612000000000 :snapshot_count 87}]
       (.contains ^String sql "data_files,") ; delete-file-count-sql
       [{:data_files 12000 :delete_files 450}]

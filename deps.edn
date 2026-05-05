@@ -18,8 +18,12 @@
          ch.qos.logback/logback-classic   {:mvn/version "1.5.13"}
          org.slf4j/slf4j-api              {:mvn/version "2.0.16"}
 
-         ;; Trino JDBC engine
+         ;; Trino JDBC engine + connection pool. HikariCP is not pulled
+         ;; in transitively by next.jdbc; declare it explicitly so the
+         ;; engine can build a pooled `javax.sql.DataSource` bounded at
+         ;; the scanner concurrency cap.
          io.trino/trino-jdbc              {:mvn/version "468"}
+         com.zaxxer/HikariCP              {:mvn/version "5.1.0"}
 
          ;; Iceberg REST catalog adapter (lakeview.catalog.rest).
          ;; iceberg-aws supplies S3FileIO when the warehouse is on S3-

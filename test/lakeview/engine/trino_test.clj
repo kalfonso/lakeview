@@ -3,7 +3,9 @@
    `trino_integration_test.clj` and require a running fixture."
   (:require [clojure.test :refer [deftest is testing]]
             [lakeview.engine :as engine]
-            [lakeview.engine.trino :as trino]))
+            [lakeview.engine.trino :as trino])
+  (:import (com.zaxxer.hikari HikariDataSource)
+           (java.io Closeable)))
 
 (deftest ^:unit jdbc-url-composition
   (testing "explicit :url wins over decomposition"
@@ -64,5 +66,50 @@
 
 (deftest ^:unit closed-engine-rejects-execute
   (let [eng (#'lakeview.engine.trino/->TrinoEngine :trino-test nil (atom true))]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"closed"
+                          (engine/execute-sql eng "SELECT 1")))))
+
+(deftest ^:unit make-pool-applies-config-bounds
+  (testing "explicit :max-pool-size wins over default"
+    (let [^HikariDataSource pool (#'trino/make-pool
+                                  {:user "u" :host "h" :max-pool-size 7})]
+      (try
+        (is (= 7 (.getMaximumPoolSize pool)))
+        (is (= "jdbc:trino://h:8080" (.getJdbcUrl pool)))
+        (is (= "lakeview-trino" (.getPoolName pool)))
+        (finally (.close pool)))))
+
+  (testing "default :max-pool-size matches scanner concurrency cap"
+    (let [^HikariDataSource pool (#'trino/make-pool {:user "u" :host "h"})]
+      (try
+        (is (= 4 (.getMaximumPoolSize pool)))
+        (is (= trino/default-max-pool-size (.getMaximumPoolSize pool)))
+        (finally (.close pool)))))
+
+  (testing "lazy initialization: bogus host does not throw at construction"
+    (let [^HikariDataSource pool (#'trino/make-pool
+                                  {:user "u" :host "no-such-host.invalid"
+                                   :port 1})]
+      (try
+        (is (instance? HikariDataSource pool))
+        (finally (.close pool))))))
+
+(deftest ^:unit engine-factory-returns-pooled-datasource
+  (let [eng (trino/engine {:user "u" :host "h.example"})]
+    (try
+      (is (instance? HikariDataSource (:datasource eng)))
+      (is (instance? Closeable eng))
+      (is (= :trino (engine/engine-id eng)))
+      (finally (.close ^Closeable eng)))))
+
+(deftest ^:unit engine-close-shuts-down-pool-and-is-idempotent
+  (let [eng                    (trino/engine {:user "u" :host "h.example"})
+        ^HikariDataSource pool (:datasource eng)]
+    (is (not (.isClosed pool)))
+    (.close ^Closeable eng)
+    (is (.isClosed pool))
+    ;; second close must not throw
+    (.close ^Closeable eng)
+    (is (.isClosed pool))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"closed"
                           (engine/execute-sql eng "SELECT 1")))))
