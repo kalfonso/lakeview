@@ -149,8 +149,19 @@
           (is (= [] (:items body)))
           (is (nil? (:next-cursor body))))))))
 
-(deftest ^:unit serves-static-index
+(deftest ^:unit serves-spa-shell-at-root
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
         r (h {:request-method :get :uri "/"})]
     (is (= 200 (:status r)))
-    (is (.contains ^String (:body r) "LakeView"))))
+    (is (.contains ^String (:body r) "LakeView"))
+    (testing "shell mounts the cljs app at <div id=\"app\"> and loads /js/main.js"
+      (is (.contains ^String (:body r) "id=\"app\""))
+      (is (.contains ^String (:body r) "/js/main.js")))))
+
+(deftest ^:unit serves-styles-css
+  (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
+        r (h {:request-method :get :uri "/styles.css"})]
+    (is (= 200 (:status r)))
+    (is (= "text/css; charset=utf-8" (get-in r [:headers "Content-Type"])))
+    (testing "stylesheet carries the mockup-derived health-grid class"
+      (is (.contains ^String (:body r) ".health-grid")))))
