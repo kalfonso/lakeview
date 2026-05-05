@@ -5,8 +5,9 @@
      GET /healthz
      GET /api/v1/catalogs
      GET /api/v1/catalogs/{cid}/tables/{schema}.{table}/health
-     GET /                     -- static landing page (the Health UI)
-     GET /assets/*             -- static assets (JS/CSS for the UI)
+     GET /                     -- SPA shell (loads /js/main.js)
+     GET /js/*                 -- compiled ClojureScript bundle
+     GET /styles.css           -- shared stylesheet from the mockup
 
    The bearer-token middleware is the slice 1 stub: it accepts a single
    dev token configured under `:auth :dev-token`. Real OIDC + role
@@ -151,13 +152,25 @@
   (fn [_req] (json-response {:status "ok"})))
 
 (defn- index-handler
-  "Serve the static slice-1 Health UI page. Located at the conventional
-   `resources/public/index.html`."
+  "Serve the SPA shell at `/`. The shell is a static HTML page that
+   mounts the ClojureScript app onto `<div id=\"app\">` and loads the
+   compiled bundle from `/js/main.js`. Read once at startup."
   [_deps]
   (let [body (slurp (io/resource "public/index.html"))]
     (fn [_req]
       {:status 200
        :headers {"Content-Type" "text/html; charset=utf-8"}
+       :body body})))
+
+(defn- styles-handler
+  "Serve `resources/public/styles.css` directly. The shadow-cljs build
+   does not copy CSS into `/js`, so a single explicit route avoids
+   reaching for a wildcard resource handler over `public/`."
+  [_deps]
+  (let [body (slurp (io/resource "public/styles.css"))]
+    (fn [_req]
+      {:status 200
+       :headers {"Content-Type" "text/css; charset=utf-8"}
        :body body})))
 
 (defn router
@@ -171,6 +184,7 @@
   (ring/router
    [["/healthz" {:get (healthz-handler deps)}]
     ["/" {:get (index-handler deps)}]
+    ["/styles.css" {:get (styles-handler deps)}]
     ["/api/v1" {:middleware [[wrap-bearer-token auth]]}
      ["/catalogs" {:get (list-catalogs-handler {::datasource datasource})}]
      ;; Reitit does not support multi-param segments separated by a
@@ -184,12 +198,13 @@
 
 (defn handler
   "Top-level handler: router + 404 default for unmatched routes + a
-   classpath-asset path for `/assets/*`."
+   classpath-asset path for the compiled ClojureScript bundle under
+   `/js/*` (output of `make ui-release` into `resources/public/js`)."
   [deps]
   (ring/ring-handler
    (router deps)
    (ring/routes
-    (ring/create-resource-handler {:path "/assets" :root "public/assets"})
+    (ring/create-resource-handler {:path "/js" :root "public/js"})
     (ring/create-default-handler
      {:not-found (fn [req]
                    (problem {:status 404 :title "Not found"
