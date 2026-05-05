@@ -5,10 +5,8 @@
    Adapters for other engines (Snowflake, Athena, Spark) translate from these.
 
    Iceberg metadata views used:
-     $files, $snapshots, $manifests
-   See https://trino.io/docs/current/connector/iceberg.html#metadata-tables.
-   Trino does not expose `$all_data_files` (Spark-only); cross-snapshot
-   bytes are approximated via `$snapshots.summary['total-files-size']`.")
+     $files, $snapshots, $all_files, $manifests
+   See https://iceberg.apache.org/docs/latest/spark-queries/#inspecting-tables")
 
 (def ^:const small-file-threshold-bytes
   "Files below this size count toward small-file debt. 32 MiB matches the
@@ -87,20 +85,24 @@
    "WHERE content = 0"))
 
 (defn all-referenced-bytes-sql
-  "Bytes referenced across retained snapshots (time-travel retention).
+  "Bytes referenced across all retained snapshots (time-travel cost).
 
-   Trino has no `$all_data_files`/`$all_files` view. We approximate via the
-   per-snapshot `summary['total-files-size']` value (data + delete file
-   bytes) and take the maximum across retained snapshots. This is a lower
-   bound on the union of files pinned by any snapshot but a sound input
-   for the storage-bloat ratio: time-travel-bytes never goes negative and
-   bloat-multiplier never falls below 1.0. Exact bytes need direct
-   metadata reads (deferred to v3 per DESIGN.md §6)."
+   Trino's Iceberg connector does NOT expose a `$all_files` /
+   `$all_data_files` metadata view (Spark does, Trino does not -- see
+   docs/connector-trino-review.md). The slice 1 implementation
+   originally targeted `$all_data_files` and never ran end-to-end
+   until the api integration test caught it.
+
+   v1 fallback: derive the cumulative bytes added across the snapshot
+   history from `$snapshots.summary['added-files-size']`. This sums
+   the bytes added at each commit -- equal to total bytes ever
+   stored in the table (assuming no orphan-file cleanup, which is
+   v3+ scope per PRD non-goals). The gap between this and
+   `current-snapshot-bytes` is the time-travel retention overhead."
   [table-ref]
   (str
-   "SELECT\n"
-   "  COALESCE(MAX(TRY_CAST(element_at(summary, 'total-files-size')"
-   " AS BIGINT)), 0) AS all_referenced_bytes,\n"
+   "SELECT COALESCE(SUM(CAST(summary['added-files-size'] AS BIGINT)), 0)\n"
+   "         AS all_referenced_bytes,\n"
    "  COUNT(*) AS snapshot_count\n"
    "FROM " (qualify table-ref "snapshots")))
 

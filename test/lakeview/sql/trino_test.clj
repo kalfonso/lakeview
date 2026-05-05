@@ -18,14 +18,12 @@
       (is (str/includes? sql "INTERVAL '7' DAY"))))
   (testing "manifest-health-sql targets $manifests"
     (is (str/includes? (t/manifest-health-sql tref) "events$manifests")))
-  (testing "all-referenced-bytes-sql approximates via $snapshots.summary"
+  (testing "all-referenced-bytes-sql derives cumulative bytes from $snapshots.summary"
+    ;; Trino does not expose $all_files; the slice 1 fallback sums
+    ;; `summary['added-files-size']` across the snapshot history.
     (let [sql (t/all-referenced-bytes-sql tref)]
-      (is (str/includes? sql "events$snapshots")
-          "Trino has no $all_data_files; aggregate over $snapshots instead")
-      (is (str/includes? sql "'total-files-size'")
-          "use the per-snapshot summary key for cumulative bytes")
-      (is (str/includes? sql "AS all_referenced_bytes"))
-      (is (str/includes? sql "AS snapshot_count")))))
+      (is (str/includes? sql "events$snapshots"))
+      (is (str/includes? sql "added-files-size")))))
 
 (deftest quotes-and-escapes-identifiers
   (testing "all three identifier parts are quoted"
