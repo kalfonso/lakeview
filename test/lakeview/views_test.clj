@@ -13,12 +13,14 @@
   ;; Needles are tried in order; more-specific ones first.
   (td/scripted-engine
    :trino
-   [["events$snapshots"
+   ;; All-referenced-bytes-sql now also targets $snapshots; match it via
+   ;; the unique 'total-files-size' summary key before the timeline needle.
+   [["'total-files-size'"
+     [{:all_referenced_bytes 120000000000 :snapshot_count 5}]]
+    ["events$snapshots"
      [{:snapshot_id 1 :parent_id nil :committed_at "2026-04-30"
        :operation "append" :files_added 10 :files_deleted 0
        :total_bytes_after 100000000000 :engine "spark"}]]
-    ["events$all_data_files"
-     [{:all_referenced_bytes 120000000000 :snapshot_count 5}]]
     ["events$manifests"
      [{:manifest_count 4 :total_manifest_bytes 800000
        :avg_files_per_manifest 250.0}]]
@@ -85,7 +87,7 @@
 
 (deftest storage-view-derives-bloat-multiplier
   (let [eng    (td/scripted-engine
-                [["events$all_data_files"
+                [["'total-files-size'"
                   [{:all_referenced_bytes 300 :snapshot_count 4}]]
                  ["AS current_bytes"
                   [{:current_bytes 100}]]
@@ -117,9 +119,9 @@
               ["orders$manifests"
                [{:manifest_count 1 :total_manifest_bytes 1
                  :avg_files_per_manifest 1000.0}]]
-              ["events$all_data_files"
-               [{:all_referenced_bytes 1 :snapshot_count 1}]]
-              ["orders$all_data_files"
+              ;; Both events and orders all-referenced-bytes queries land
+              ;; on this needle (different table-refs, same SQL shape).
+              ["'total-files-size'"
                [{:all_referenced_bytes 1 :snapshot_count 1}]]
               ["AS data_files"
                [{:data_files 100 :delete_files 0}]]
