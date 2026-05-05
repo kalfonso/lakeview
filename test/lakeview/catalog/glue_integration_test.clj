@@ -102,8 +102,8 @@
   []
   (when-not (System/getProperty "aws.accessKeyId")
     (System/setProperty "aws.accessKeyId" "test"))
-  (when-not (System/getProperty "aws.secretKey")
-    (System/setProperty "aws.secretKey" "test"))
+  (when-not (System/getProperty "aws.secretAccessKey")
+    (System/setProperty "aws.secretAccessKey" "test"))
   (when-not (System/getProperty "aws.region")
     (System/setProperty "aws.region" "us-east-1")))
 
