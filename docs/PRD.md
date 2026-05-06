@@ -96,13 +96,6 @@ the customer's choice via where they deploy Postgres. AWS Marketplace
 images are published per-region; v1 GA targets `us-east-1`,
 `us-west-2`, and `eu-west-1`.
 
-### Success criteria
-
-- Three paying design-partner customers using v1 on production Iceberg tables within 9 months.  
-- Native Kpow and Flex integration shipped concurrently.  
-- AWS Marketplace listing live.  
-- Customer NPS or equivalent indicating willingness to recommend to peers running similar stacks.
-
 ### Glossary
 
 - **Small file.** A data file under the configured threshold (LakeView default 32 MiB / 33,554,432 bytes). High small-file ratios degrade scan planning and read throughput.

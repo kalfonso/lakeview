@@ -8,3 +8,4 @@ test-fixture/.venv/
 .shadow-cljs/
 node_modules/
 resources/public/js/
+*.iml
