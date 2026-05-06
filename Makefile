@@ -1,7 +1,8 @@
 .PHONY: test repl clean run \
         fixture-up fixture-up-glue fixture-down fixture-clean fixture-deploy fixture-generate \
         fixture-status fixture-verify fixture-trino \
-        ui-dev ui-release ui-test
+        ui-dev ui-release ui-test \
+        ui-up ui-up-wait ui-down
 
 test:
 	clojure -X:test
@@ -83,3 +84,34 @@ fixture-verify:
 
 fixture-trino:
 	$(CONTAINER_CMD) exec -it trino trino
+
+# ---------- LakeView UI end-to-end via docker-compose (issue #67) ----------
+# Brings up the full stack: Kafka cluster + Iceberg REST + Trino + Postgres
+# + LakeView (REST API + Health UI). After `ui-up` returns, open
+# http://localhost:8090/ to load the Health tab against the live fixture.
+#
+#   make ui-up                                    # full stack + UI
+#   make ui-up CONTAINER_CMD=podman               # under podman
+#
+# The `lakeview` service registers the iceberg-rest catalog with
+# demo.{customers,orders,shipments} via LAKEVIEW_BOOTSTRAP_PROFILE=fixture-rest.
+# Wait for /healthz, then seed snapshots so the Health tab has data.
+ui-up:
+	$(COMPOSE) up -d --build lakeview-pg iceberg-rest trino lakeview
+	$(MAKE) ui-up-wait
+	$(FIXTURE)/scripts/deploy-connectors.sh
+	@echo
+	@echo "LakeView UI is at http://localhost:8090/"
+	@echo "Seed snapshots with: make fixture-generate DURATION=60 CONTAINER_CMD=$(CONTAINER_CMD)"
+
+ui-up-wait:
+	@echo "waiting for lakeview /healthz ..."
+	@for i in $$(seq 1 60); do \
+	  curl -fsS -o /dev/null http://localhost:8090/healthz && echo " ok" && exit 0; \
+	  sleep 2; \
+	done; \
+	echo " timed out"; exit 1
+
+ui-down:
+	$(COMPOSE) stop lakeview lakeview-pg
+	$(COMPOSE) rm -f lakeview lakeview-pg
