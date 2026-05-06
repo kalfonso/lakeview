@@ -217,3 +217,61 @@ services:
       timeout: 10s
       retries: 30
       start_period: 30s
+
+  # ---------- LakeView's own Postgres metadata store ----------
+  # Separate from any customer Postgres -- this one only holds
+  # LakeView's catalogs/namespaces/tables/scan-runs/metrics rows
+  # (resources/migrations/*).
+  lakeview-pg:
+    image: postgres:16
+    container_name: lakeview-pg
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: lakeview
+      POSTGRES_USER: lakeview
+      POSTGRES_PASSWORD: lakeview
+    volumes:
+      - lakeview-pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lakeview -d lakeview"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+
+  # ---------- LakeView (REST API + Health UI) ----------
+  # Built from the repo root via the multi-stage Dockerfile (issue #67).
+  # `LAKEVIEW_BOOTSTRAP_PROFILE=fixture-rest` registers the iceberg-rest
+  # catalog with demo.{customers,orders,shipments} on first start; the
+  # catalog row is idempotent across restarts (partial unique index on
+  # (tenant_id, name)).
+  lakeview:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: lakeview
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+      trino:
+        condition: service_healthy
+      lakeview-pg:
+        condition: service_healthy
+    ports:
+      - "8090:8090"
+    environment:
+      LAKEVIEW_PG_URL: jdbc:postgresql://lakeview-pg:5432/lakeview?user=lakeview&password=lakeview
+      LAKEVIEW_TRINO_URL: jdbc:trino://trino:8080/iceberg
+      LAKEVIEW_TRINO_USER: lakeview
+      LAKEVIEW_HTTP_PORT: "8090"
+      LAKEVIEW_BOOTSTRAP_PROFILE: fixture-rest
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8090/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  lakeview-pg-data:

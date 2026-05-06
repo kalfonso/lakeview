@@ -1,0 +1,17 @@
+# Keep the build context tight. The Dockerfile only needs source +
+# manifest files; everything below either bloats the context or is
+# rebuilt inside the image.
+.git
+.cpcache
+.shadow-cljs
+target
+node_modules
+test
+test-fixture
+docs
+mockups
+dev
+*.iml
+.idea
+.claude
+CHANGELOG.md

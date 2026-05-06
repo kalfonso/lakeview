@@ -15,6 +15,8 @@ trimmed to the services LakeView needs.
 | `iceberg-rest` | 8181 | `apache/iceberg-rest-fixture` REST catalog |
 | `kafka-connect` | 8083 | Hosts `iceberg-kafka-connect` sinks |
 | `trino` | 8080 | Reference engine; also LakeView's own query engine target |
+| `lakeview-pg` | 5432 | Postgres 16 -- LakeView's metadata store (catalogs/tables/scan-runs/metrics) |
+| `lakeview` | 8090 | LakeView REST API + Health UI, bootstrapped against the iceberg-rest catalog |
 | `moto-glue` | 4567 | Glue API emulator via [moto](https://github.com/getmoto/moto) (opt-in: `make fixture-up-glue`) |
 
 `khaos` is invoked from the host (via the bundled `scripts/run-khaos.sh`
@@ -33,6 +35,28 @@ make fixture-up                       # start all services (builds kafka-connect
 make fixture-deploy                   # create Iceberg tables + deploy sink connectors
 make fixture-generate DURATION=60     # produce 60s of avro records
 make fixture-verify                   # ps + connector list + row counts
+```
+
+### LakeView UI end-to-end (issue #67)
+
+To bring up the full lakehouse + LakeView (REST API + Health UI) and
+have everything pre-wired against the iceberg-rest catalog, use:
+
+```bash
+make ui-up CONTAINER_CMD=podman           # builds the lakeview image and starts pg + iceberg-rest + trino + lakeview
+make fixture-generate DURATION=60         # seed snapshots so the Health tab has something to render
+open http://localhost:8090/               # Health UI auto-loads `iceberg-rest.demo.customers`
+```
+
+`make ui-up` waits for `/healthz` before returning. The `lakeview`
+container registers `iceberg-rest` (catalog), `demo` (namespace), and
+the three demo tables on first start via
+`LAKEVIEW_BOOTSTRAP_PROFILE=fixture-rest`. Re-runs are idempotent.
+
+Tear the LakeView pair down without touching the rest of the stack:
+
+```bash
+make ui-down CONTAINER_CMD=podman
 ```
 
 Optional Glue endpoint (only if you want to run the Glue catalog

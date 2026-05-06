@@ -68,9 +68,18 @@
 
   ;; ClojureScript UI build (slice 1 Health tab; see issue #40).
   ;; Used by shadow-cljs.edn via :deps {:aliases [:cljs]}.
+  ;; thheller/shadow-cljs must match the npm package version in
+  ;; package.json so the JVM-side build code matches the npm CLI.
   :cljs {:extra-paths ["test"]
          :extra-deps  {org.clojure/clojurescript      {:mvn/version "1.11.132"}
+                       thheller/shadow-cljs           {:mvn/version "2.28.18"}
                        reagent/reagent                {:mvn/version "1.2.0"}
                        re-frame/re-frame              {:mvn/version "1.4.3"}
                        cljs-ajax/cljs-ajax            {:mvn/version "0.8.4"}
-                       metosin/reitit-frontend        {:mvn/version "0.7.2"}}}}}
+                       metosin/reitit-frontend        {:mvn/version "0.7.2"}}}
+
+  ;; Uberjar build via tools.build. Invoked by the Dockerfile
+  ;; (issue #67) to produce `target/lakeview-uber.jar`. Run with:
+  ;;   clojure -T:build uber
+  :build {:deps    {io.github.clojure/tools.build {:mvn/version "0.10.5"}}
+          :ns-default build}}}

@@ -100,7 +100,7 @@ Loading rules:
 - Prefer thin vertical slices through every layer the change needs (catalog adapter -> query engine connector -> scanner/scheduler -> metadata store -> REST API -> UI view) over completing one layer at a time.
 - Each slice must be demoable end-to-end and covered by an integration test exercising the full path.
 - Use one of the five views (table health, change timeline, storage size, maintenance debt, schema evolution) as the natural slice unit.
-- First cut per view: single catalog, single engine (Trino-first per DESIGN.md), single namespace; expand axes in follow-up slices.
+- First cut per view: single catalog, single engine (Trino-first per docs/DESIGN.md), single namespace; expand axes in follow-up slices.
 - Stub adjacent slices with fixed values or canned responses rather than block on parallel work.
 - Cut scope within a slice before cutting layers. A working narrow slice beats a broad half-built layer.
 - Persistence schema additions land in the same slice as the query that writes them and the API that serves them.
@@ -112,15 +112,14 @@ Loading rules:
 ## Testing
 - Default loop: `LAKEVIEW_SKIP_INTEGRATION=1 make test` for unit tests only.
 - End-to-end integration tests MUST be run for every feature before declaring it done. Each slice ships with `^:integration` tests that exercise the full path through the docker fixture; running them is non-optional, not "nice to have".
-- Bring up the fixture and Postgres, then run the full suite with integration on:
+- Bring up the fixture (Postgres now ships as part of compose -- the
+  `lakeview-pg` service replaces the old standalone `podman run`):
   ```bash
-  make fixture-up CONTAINER_CMD=podman      # or docker
+  make fixture-up CONTAINER_CMD=podman      # or docker; includes lakeview-pg + lakeview
   make fixture-deploy CONTAINER_CMD=podman  # creates iceberg.demo.* tables + sinks
   make fixture-generate DURATION=60 CONTAINER_CMD=podman   # seeds snapshots
-  podman run -d --name lakeview-pg -p 5432:5432 \
-    -e POSTGRES_DB=lakeview -e POSTGRES_USER=lakeview -e POSTGRES_PASSWORD=lakeview \
-    postgres:16
   make test    # LAKEVIEW_SKIP_INTEGRATION unset -> integration tests run
   ```
-- Tear down with `make fixture-down` and `podman rm -f lakeview-pg` when done.
+- Tear down with `make fixture-down` (drops every service, including
+  `lakeview-pg`).
 - A feature without an end-to-end integration test through the docker fixture is incomplete, regardless of unit-test coverage.
