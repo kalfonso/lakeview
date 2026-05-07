@@ -240,6 +240,39 @@
     {:rows-written (count rows)
      :observed-at observed-at}))
 
+(defn read-health-trend
+  "Read time-series metric points for a table over a window starting
+   at `:since`. Used by the 30-day trend panel (issue #74).
+
+   Args:
+     :table-id      BIGINT, the row in `tables`.
+     :metric-names  seq of string metric names to fetch (e.g.
+                    [\"health.score\" \"health.metrics.small-files\"]).
+                    Empty/nil seq returns an empty map.
+     :since         OffsetDateTime; only points at or after this
+                    timestamp are returned.
+
+   Returns a map of {metric-name [{:observed-at <ts> :value-num <number>}
+                                  ...]} where each per-metric vector is
+   sorted ascending by observed_at."
+  [ds {:keys [table-id metric-names since]}]
+  (if (or (nil? table-id) (empty? metric-names))
+    {}
+    (let [placeholders (str/join "," (repeat (count metric-names) "?"))
+          sql (str "SELECT metric_name, observed_at, value_num
+                      FROM metrics
+                     WHERE table_id = ?
+                       AND observed_at >= ?
+                       AND metric_name IN (" placeholders ")
+                     ORDER BY metric_name, observed_at ASC")
+          rows (jdbc/execute! ds (into [sql table-id since] metric-names) opts)]
+      (->> rows
+           (group-by :metric-name)
+           (reduce-kv (fn [acc k vs]
+                        (assoc acc k (mapv #(select-keys % [:observed-at :value-num])
+                                           vs)))
+                      {})))))
+
 (defn read-latest-health
   "Reconstruct the latest `health-view`-shaped map for a table, by
    pivoting the `metrics` rows back from the time-series store.

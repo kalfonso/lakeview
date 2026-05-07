@@ -132,3 +132,80 @@
                                         :table "customers"}})]
           (is (some? via-find) "read-latest-health must find the row without :table-id")
           (is (= 62 (get-in via-find [:health :score]))))))))
+
+(deftest ^:integration read-health-trend-returns-time-series
+  ;; Issue #74 -- 30-day trend panel needs N points per metric for the
+  ;; spark-card. Isolated from `round-trip-health-view` so its writes
+  ;; do not pollute the latest-health assertions there.
+  (if (skip?)
+    (println "[skip] persistence-trend -- Postgres unreachable")
+    (let [ds         (ds)
+          tenant-id  (UUID/randomUUID)
+          tag        (str "trend-" (subs (str (UUID/randomUUID)) 0 8))
+          _          (migrations/migrate! {:jdbcUrl pg-url})
+          catalog-id (p/upsert-catalog! ds {:tenant-id tenant-id
+                                            :name (str "cat-" tag)
+                                            :type "rest"
+                                            :config {}})
+          ns-id      (p/upsert-namespace! ds {:catalog-id catalog-id
+                                              :parts ["demo"]})
+          table-ref  (str "iceberg." tag ".customers")
+          table-id   (p/upsert-table! ds {:catalog-id   catalog-id
+                                          :namespace-id ns-id
+                                          :name         "customers"
+                                          :table-ref    table-ref
+                                          :format-version 2})
+          t1         (java.time.OffsetDateTime/of 2026 4 7 12 0 0 0
+                                                   java.time.ZoneOffset/UTC)
+          t2         (java.time.OffsetDateTime/of 2026 4 7 12 5 0 0
+                                                   java.time.ZoneOffset/UTC)
+          run1       (p/start-scan-run! ds {:tenant-id tenant-id :table-id table-id
+                                            :catalog-id catalog-id :engine-id "trino"})
+          run2       (p/start-scan-run! ds {:tenant-id tenant-id :table-id table-id
+                                            :catalog-id catalog-id :engine-id "trino"})
+          view-1     sample-view
+          view-2     (-> sample-view
+                         (assoc-in [:health :score] 70)
+                         (update-in [:metrics :small-files] - 1000))]
+      (p/write-health-metrics! ds {:table-id table-id
+                                   :scan-run-id (:id run1)
+                                   :health-view-result view-1
+                                   :observed-at t1})
+      (p/write-health-metrics! ds {:table-id table-id
+                                   :scan-run-id (:id run2)
+                                   :health-view-result view-2
+                                   :observed-at t2})
+
+      (testing "trend has one entry per requested metric"
+        (let [trend (p/read-health-trend
+                     ds {:table-id     table-id
+                         :metric-names ["health.score"
+                                        "health.metrics.small-files"]
+                         :since        t1})]
+          (is (= #{"health.score" "health.metrics.small-files"}
+                 (set (keys trend))))
+          (let [score-pts (sort-by :observed-at (get trend "health.score"))]
+            (is (= [62 70] (mapv (comp long :value-num) score-pts))
+                "chronological values: t1 score=62, t2 score=70"))
+          (let [sf-pts (sort-by :observed-at
+                                (get trend "health.metrics.small-files"))]
+            (is (= [8120 7120] (mapv (comp long :value-num) sf-pts))
+                "small-files count drops between t1 and t2"))))
+
+      (testing "since filter excludes points before the window"
+        (let [later-only (p/read-health-trend
+                          ds {:table-id     table-id
+                              :metric-names ["health.score"]
+                              :since        t2})]
+          (is (= 1 (count (get later-only "health.score")))
+              ":since includes t2 but excludes earlier t1")))
+
+      (testing "empty metric-names returns an empty map without querying"
+        (is (= {} (p/read-health-trend ds {:table-id table-id
+                                           :metric-names []
+                                           :since t1}))))
+
+      (testing "nil :table-id returns an empty map"
+        (is (= {} (p/read-health-trend ds {:table-id nil
+                                           :metric-names ["health.score"]
+                                           :since t1})))))))
