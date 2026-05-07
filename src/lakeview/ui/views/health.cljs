@@ -69,18 +69,41 @@
    :delete-burden  "Delete files"
    :storage-bloat  "Storage bloat"})
 
+;; ----- relative-time formatter (issue #69 last-updated indicator) --------
+
+(defn relative-time
+  "Render a millisecond delta (now - committed-at) as a short
+   human string. Buckets: 'just now' (< 5s), 'Ns ago' (< 60s),
+   'Nm ago' (< 60m), 'Nh ago' otherwise. nil / negative -> '-'."
+  [delta-ms]
+  (cond
+    (or (nil? delta-ms) (neg? delta-ms)) "-"
+    (< delta-ms 5000)                    "just now"
+    (< delta-ms 60000)                   (str (Math/floor (/ delta-ms 1000)) "s ago")
+    (< delta-ms 3600000)                 (str (Math/floor (/ delta-ms 60000)) "m ago")
+    :else                                (str (Math/floor (/ delta-ms 3600000)) "h ago")))
+
 ;; ----- pure renderers -----------------------------------------------------
 
 (defn score-card
   "Hiccup builder for the composite-score tile. Invoked as a function so
-   tests can inspect the returned tree without mounting React."
-  [{:keys [score]}]
-  (let [g     (grade score)
-        score (or score 0)]
-    [:div.score-card
-     [:div {:class (str "score-num" (score-class g))} score]
-     [:div.score-grade "/ 100"]
-     [:div.score-trend (str "axis " (name g))]]))
+   tests can inspect the returned tree without mounting React.
+
+   `age-text` is the relative-time string for the most recent fetch
+   (issue #69). When nil, the refreshed-indicator row is omitted."
+  ([health] (score-card health nil))
+  ([{:keys [score]} age-text]
+   (let [g     (grade score)
+         score (or score 0)]
+     [:div.score-card
+      [:div {:class (str "score-num" (score-class g))} score]
+      [:div.score-grade "/ 100"]
+      [:div.score-trend (str "axis " (name g))]
+      (when age-text
+        [:div.score-refreshed
+         {:style {:font-size "10px" :color "#6e7681" :margin-top "8px"
+                  :letter-spacing ".04em"}}
+         (str "last refreshed " age-text)])])))
 
 (defn component-row
   "Hiccup builder: one per-axis row in the breakdown card. The raw
@@ -154,38 +177,64 @@
   "Pure render of the Health panel from a parsed response map. Extracted
    so the unit test can render it without mounting the re-frame app.
    The component builders are invoked as plain functions (not held as
-   reagent component refs) so the returned tree is fully realized."
-  [{:keys [error response loading?]}]
-  [:div
-   (when error (error-banner error))
-   (when loading? [:div.banner.banner-info "Loading health..."])
-   (when response
-     (let [{:keys [health metrics]} response]
-       [:div
-        [:div.health-grid
-         (score-card health)
-         (components-card health)]
-        (metrics-table metrics)]))])
+   reagent component refs) so the returned tree is fully realized.
+
+   `:last-fetched-ms` (issue #69) is the wall-clock time the latest
+   fetch completed; combined with `:now-ms` it drives the
+   `last refreshed Ns ago` indicator on the score card. Tests pass an
+   explicit `:now-ms` to keep the renderer deterministic; production
+   callers omit it and the panel reads `js/Date.now`."
+  [{:keys [error response loading? last-fetched-ms now-ms]}]
+  (let [now      (or now-ms (when (exists? js/Date) (.now js/Date)))
+        delta    (when (and last-fetched-ms now) (- now last-fetched-ms))
+        age-text (when delta (relative-time delta))]
+    [:div
+     (when error (error-banner error))
+     (when loading? [:div.banner.banner-info "Loading health..."])
+     (when response
+       (let [{:keys [health metrics]} response]
+         [:div
+          [:div.health-grid
+           (score-card health age-text)
+           (components-card health)]
+          (metrics-table metrics)]))]))
 
 ;; ----- re-frame plumbing --------------------------------------------------
 
 (rf/reg-event-fx
  :health/fetch
  (fn [{:keys [db]} [_ table-ref]]
-   {:db (assoc db :health/state {:loading? true :table-ref table-ref})
-    :fetch-health {:table-ref  table-ref
-                   :on-success [:health/loaded]
-                   :on-error   [:health/failed]}}))
+   ;; Preserve the prior :response while loading? is true so a tick
+   ;; refresh does not flash the panel back to a blank state. The
+   ;; previous shape clobbered :response, which made every poll tick
+   ;; visibly redraw to "Loading..." instead of in-place updating.
+   (let [prior (get db :health/state)]
+     {:db (assoc db :health/state (-> prior
+                                      (assoc :loading? true
+                                             :table-ref table-ref)
+                                      (dissoc :error)))
+      :fetch-health {:table-ref  table-ref
+                     :on-success [:health/loaded]
+                     :on-error   [:health/failed]}})))
 
-(rf/reg-event-db
+(rf/reg-event-fx
  :health/loaded
- (fn [db [_ response]]
-   (assoc db :health/state {:loading? false :response response})))
+ (fn [{:keys [db]} [_ response]]
+   {:db (assoc db :health/state {:loading?         false
+                                 :response         response
+                                 :last-fetched-ms  (.now js/Date)})
+    :health/poll-completed nil}))
 
-(rf/reg-event-db
+(rf/reg-event-fx
  :health/failed
- (fn [db [_ err]]
-   (assoc db :health/state {:loading? false :error err})))
+ (fn [{:keys [db]} [_ err]]
+   ;; Keep the prior :response on error so the user retains visibility
+   ;; into the most recent successful scan; surface the error in the
+   ;; banner alongside it. Polling continues regardless.
+   (let [prior (get db :health/state)]
+     {:db (assoc db :health/state (-> prior
+                                      (assoc :loading? false :error err)))
+      :health/poll-completed nil})))
 
 (rf/reg-sub
  :health/state
@@ -193,7 +242,8 @@
 
 (defn live-panel
   "Re-frame-bound mount point. Subscribes to the health state set by
-   the `:health/fetch` event."
+   the `:health/fetch` event. The `last-fetched-ms` field is set by
+   `:health/loaded` and feeds the issue-#69 last-refreshed indicator."
   []
   (let [state @(rf/subscribe [:health/state])]
     [panel state]))
