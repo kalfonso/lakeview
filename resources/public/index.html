@@ -135,6 +135,15 @@
             <div style="font-size:10px;color:#484f58;margin-top:8px">weighted average; higher is better</div>
           </div>
         </div>
+
+        <!-- 30-day trends panel (issue #74). Sparklines for the four
+             headline metrics; data comes from /trend. Empty state shows
+             a placeholder until the second scan tick lands. -->
+        <div class="spark-card">
+          <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">30-day trends</div>
+          <div id="spark-rows"></div>
+          <div id="spark-empty" style="font-size:11px;color:#484f58;text-align:center;padding:8px 0">collecting history...</div>
+        </div>
       </div>
 
       <div id="tab-storage" class="panel">
@@ -346,6 +355,80 @@
     b.style.display = msg ? 'block' : 'none';
   }
 
+  // ---- 30-day trend sparklines (issue #74) ------------------------------
+
+  // Compact-number formatter for the right-hand "current" column.
+  // Bytes get a binary suffix; everything else falls through to the
+  // base Intl number formatter so sparkline scales stay legible.
+  function formatTrendCurrent(metricName, v) {
+    if (v == null || Number.isNaN(v)) return '-';
+    if (metricName === 'health.metrics.total-bytes') {
+      const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+      let n = Number(v), i = 0;
+      while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+      return n.toFixed(n >= 100 ? 0 : 1) + ' ' + units[i];
+    }
+    return fmt.format(Math.round(Number(v)));
+  }
+
+  // Build an SVG path d-attr from a list of [x,y] points scaled to the
+  // viewBox. Mirrors mockups/lakeview_ui.html's `spark` function so the
+  // visual stays in lockstep with the design source of truth.
+  function sparkPath(points) {
+    if (!points || points.length === 0) return '';
+    const w = 320, h = 30, p = 2;
+    const values = points.map(pt => Number(pt.v));
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const rng = max - min || 1;
+    const step = points.length === 1 ? 0 : (w - p * 2) / (points.length - 1);
+    return points.map((pt, i) => {
+      const x = p + i * step;
+      const y = h - p - ((Number(pt.v) - min) / rng) * (h - p * 2);
+      return (i === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1);
+    }).join(' ');
+  }
+
+  function renderSparks(trend) {
+    const host  = document.getElementById('spark-rows');
+    const empty = document.getElementById('spark-empty');
+    const series = (trend && trend.series) || [];
+    const hasData = series.some(s => (s.points || []).length > 0);
+    if (!hasData) {
+      host.innerHTML = '';
+      empty.style.display = '';
+      return;
+    }
+    empty.style.display = 'none';
+    host.innerHTML = series.map(s => {
+      const last = s.points && s.points.length
+        ? s.points[s.points.length - 1].v : null;
+      const d = sparkPath(s.points);
+      return '<div class="spark-row">' +
+        '<div class="spark-label">' + s.label + '</div>' +
+        (d
+          ? '<svg class="spark-svg" viewBox="0 0 320 30" preserveAspectRatio="none">' +
+              '<path d="' + d + '" fill="none" stroke="#10b981" stroke-width="1.5"/>' +
+            '</svg>'
+          : '<div class="spark-svg" style="color:#484f58;font-size:11px;text-align:center">awaiting more points</div>') +
+        '<div class="spark-cur">' + formatTrendCurrent(s.name, last) + '</div>' +
+        '</div>';
+    }).join('');
+  }
+
+  async function loadTrend() {
+    const url = '/api/v1/catalogs/' + encodeURIComponent(TARGET.catalog) +
+                '/tables/' + encodeURIComponent(TARGET.schema) +
+                '.' + encodeURIComponent(TARGET.table) + '/trend?days=30';
+    try {
+      const headers = {'Accept': 'application/json'};
+      if (TARGET.token) headers['Authorization'] = 'Bearer ' + TARGET.token;
+      const r = await fetch(url, {headers});
+      if (!r.ok) return; // silent: header banner already covers errors
+      renderSparks(await r.json());
+    } catch (_e) { /* ignore -- next tick covers transient failures */ }
+  }
+
   // ---- fetcher with in-flight dedup + visibility gating (#69) -----------
 
   let inFlight = false;
@@ -375,6 +458,10 @@
       renderStats(view);
       renderScoreCard(view);
       renderComponents(view);
+      // Refresh sparklines on the same tick. Distinct fetch (different
+      // endpoint) but no in-flight dedup needed -- a stalled trend
+      // call doesn't block /health.
+      loadTrend();
     } catch (e) {
       showBanner('network error: ' + e.message, 'error');
     } finally {

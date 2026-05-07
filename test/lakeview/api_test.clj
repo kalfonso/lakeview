@@ -280,7 +280,18 @@
             (str "missing mockup class: " css-class))))
     (testing "links the shared mockup stylesheet"
       (is (.contains body "/assets/styles.css")
-          "index.html must link the mockup-derived stylesheet"))))
+          "index.html must link the mockup-derived stylesheet"))
+
+    (testing "30-day trend panel from the mockup (issue #74)"
+      ;; The spark-card mounts its rows into #spark-rows; the JS path
+      ;; must reference /trend so the wiring is observable in the
+      ;; static body.
+      (doseq [marker ["class=\"spark-card\""
+                      "id=\"spark-rows\""
+                      "30-day trends"
+                      "/trend"]]
+        (is (.contains body marker)
+            (str "missing trend marker: " marker))))))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
