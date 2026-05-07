@@ -122,9 +122,17 @@
             <div class="score-refreshed" id="committed-at"></div>
           </div>
           <div class="components-card">
-            <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">Component breakdown</div>
+            <div style="display:grid;grid-template-columns:140px 1fr 60px 60px;gap:10px;align-items:baseline;margin-bottom:8px">
+              <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase">Component breakdown</div>
+              <div></div>
+              <!-- "score (0-100)" header sits in the same grid column as
+                   the per-row score, so users read the unit before the
+                   first number -- no longer a "100 = 100 deletes?" trap. -->
+              <div style="font-size:10px;color:#6e7681;letter-spacing:0.04em;text-align:right">score / 100</div>
+              <div style="font-size:10px;color:#484f58;letter-spacing:0.04em;text-align:right">weight</div>
+            </div>
             <div id="component-rows"></div>
-            <div style="font-size:10px;color:#484f58;margin-top:8px">weighted average; component scores 0-100</div>
+            <div style="font-size:10px;color:#484f58;margin-top:8px">weighted average; higher is better</div>
           </div>
         </div>
       </div>
@@ -249,10 +257,13 @@
 
   // Mockup row order; matches docs/API.md weight grouping.
   const AXIS_ORDER = ['small-files', 'manifest-bloat', 'delete-burden', 'storage-bloat'];
+  // "Delete burden" matches the PRD glossary entry ("Delete file
+  // burden") and disambiguates the score-vs-count read -- "Delete
+  // files" alone next to a 100 score read as "100 delete files".
   const AXIS_LABEL = {
     'small-files':    'Small files',
     'manifest-bloat': 'Manifest bloat',
-    'delete-burden':  'Delete files',
+    'delete-burden':  'Delete burden',
     'storage-bloat':  'Storage bloat',
   };
 
@@ -263,8 +274,15 @@
     if (axis === 'manifest-bloat')
       return 'avg ' + Math.round(c['avg-files-per-manifest'] || 0) +
              ' files / ' + (c['manifest-count'] || 0) + ' manifests';
-    if (axis === 'delete-burden')
-      return (c['delete-files'] || 0) + ' / ' + (c['data-files'] || 0);
+    if (axis === 'delete-burden') {
+      // Mockup parity: pair the count with the percentage so a "0 / 5"
+      // append-only case reads as "(0%)" rather than just bare counts
+      // sitting next to a score-of-100 column.
+      const dF = c['delete-files'] || 0;
+      const aF = c['data-files']   || 0;
+      const pct = aF > 0 ? Math.round(100 * dF / aF) : 0;
+      return dF + ' / ' + aF + ' (' + pct + '%)';
+    }
     if (axis === 'storage-bloat') {
       const m = c.multiplier;
       if (m == null) return 'n/a';

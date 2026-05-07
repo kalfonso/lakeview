@@ -64,9 +64,13 @@
   [:small-files :manifest-bloat :delete-burden :storage-bloat])
 
 (def ^:private axis-label
+  ;; "Delete burden" matches the PRD glossary entry ("Delete file
+  ;; burden") and disambiguates the score-vs-count read in the
+  ;; components-card -- a 100/100 score next to a 0/N detail string
+  ;; was being read as "100 delete files" rather than "best score".
   {:small-files    "Small files"
    :manifest-bloat "Manifest bloat"
-   :delete-burden  "Delete files"
+   :delete-burden  "Delete burden"
    :storage-bloat  "Storage bloat"})
 
 ;; ----- relative-time formatter (issue #69 last-updated indicator) --------
