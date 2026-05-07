@@ -96,6 +96,17 @@ Loading rules:
    - Integration test work: test-fixture/README.md
    - Strategic or system-wide analysis: all files
 
+## Git Workflow
+- Always start work on a new local branch named after the GitHub issue
+  number: `koan/implement-<issue>`. Branch off `main` (after `git pull
+  --ff-only`), never reuse a prior branch.
+- Confirm the branch name matches the issue number BEFORE the first
+  commit. `git branch --show-current` should read
+  `koan/implement-<issue>`.
+- Follow-on PRs that polish or correct an already-merged issue use a
+  descriptive name like `koan/<short-topic>` rather than reusing the
+  original number-based branch.
+
 ## Implementation Approach
 - Prefer thin vertical slices through every layer the change needs (catalog adapter -> query engine connector -> scanner/scheduler -> metadata store -> REST API -> UI view) over completing one layer at a time.
 - Each slice must be demoable end-to-end and covered by an integration test exercising the full path.
