@@ -149,6 +149,104 @@
           (is (= [] (:items body)))
           (is (nil? (:next-cursor body))))))))
 
+(deftest ^:unit trend-endpoint-returns-four-series-from-persistence
+  ;; Issue #74: 30-day trend panel feeds off the metrics time-series.
+  ;; The handler must (a) resolve the catalog from `?catalog-id`,
+  ;; (b) call `read-health-trend` with the four mockup metric names,
+  ;; and (c) project per-metric points into `{:name :label :points}`
+  ;; entries that the SVG sparkline renderer expects.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        ;; Two distinct timestamps so each series has 2 points.
+        t1   (java.time.OffsetDateTime/of 2026 4 7 12 0 0 0
+                                           java.time.ZoneOffset/UTC)
+        t2   (java.time.OffsetDateTime/of 2026 4 7 12 5 0 0
+                                           java.time.ZoneOffset/UTC)
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM metrics"
+                       [{:metric-name "health.score"
+                         :observed-at t1 :value-num 62.0}
+                        {:metric-name "health.score"
+                         :observed-at t2 :value-num 70.0}
+                        {:metric-name "health.metrics.small-files"
+                         :observed-at t1 :value-num 8120.0}
+                        {:metric-name "health.metrics.small-files"
+                         :observed-at t2 :value-num 7120.0}
+                        {:metric-name "health.metrics.snapshot-count"
+                         :observed-at t1 :value-num 3.0}
+                        {:metric-name "health.metrics.snapshot-count"
+                         :observed-at t2 :value-num 5.0}
+                        {:metric-name "health.metrics.total-bytes"
+                         :observed-at t1 :value-num 1.0e9}
+                        {:metric-name "health.metrics.total-bytes"
+                         :observed-at t2 :value-num 1.5e9}]})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (testing "table-ref + days echoed"
+            (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                   (:table-ref body)))
+            (is (= 30 (:days body)) "default window is 30 days"))
+          (testing "four series in the documented order"
+            (is (= ["health.score"
+                    "health.metrics.small-files"
+                    "health.metrics.snapshot-count"
+                    "health.metrics.total-bytes"]
+                   (mapv :name (:series body)))))
+          (testing "human label per series"
+            (is (= ["Health score" "Small files" "Snapshots" "Total bytes"]
+                   (mapv :label (:series body)))))
+          (testing "points are {t v} pairs in chronological order"
+            (let [score (first (:series body))]
+              (is (= 2 (count (:points score))))
+              (is (every? #(contains? % :t) (:points score)))
+              (is (every? #(contains? % :v) (:points score)))
+              (is (= [62 70] (mapv (comp long :v) (:points score)))))))))))
+
+(deftest ^:unit trend-endpoint-respects-days-query-param
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM metrics"       []})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (testing "?days=7 narrows the window"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                      :query-string "days=7"})
+                body (ljson/read (:body r))]
+            (is (= 7 (:days body)))))
+        (testing "?days=400 clamps to 365 (matches /timeline contract)"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                      :query-string "days=400"})
+                body (ljson/read (:body r))]
+            (is (= 365 (:days body)))))
+        (testing "?days=0 falls back to default"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                      :query-string "days=0"})
+                body (ljson/read (:body r))]
+            (is (= 30 (:days body)))))))))
+
+(deftest ^:unit trend-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/trend"})]
+          (is (= 404 (:status r)))
+          (is (= "application/problem+json"
+                 (get-in r [:headers "Content-Type"]))))))))
+
 (deftest ^:unit serves-static-index
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
         r (h {:request-method :get :uri "/"})]
