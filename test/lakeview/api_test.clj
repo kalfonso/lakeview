@@ -154,3 +154,39 @@
         r (h {:request-method :get :uri "/"})]
     (is (= 200 (:status r)))
     (is (.contains ^String (:body r) "LakeView"))))
+
+(deftest ^:unit served-index-matches-mockup-app-shell
+  ;; The Health UI must render against the mockup's app shell so subsequent
+  ;; views (Storage, Timeline, ...) plug into the same layout. Issue #71
+  ;; pinned mockups/lakeview_ui.html as the source of truth; this test
+  ;; locks the served index.html to the same class names so a regression
+  ;; back to the v1 vanilla layout fails CI rather than silently shipping.
+  (let [h    (api/handler {:datasource (stub-ds {}) :auth {}})
+        body ^String (:body (h {:request-method :get :uri "/"}))]
+    (testing "outer app shell classes are present"
+      (doseq [css-class ["class=\"app\""
+                         "class=\"sidebar\""
+                         "class=\"main\""
+                         "class=\"topbar\""
+                         "class=\"content\""]]
+        (is (.contains body css-class)
+            (str "missing mockup class: " css-class))))
+    (testing "Health-tab specific markup from the mockup"
+      (doseq [css-class ["class=\"page-header\""
+                         "class=\"stats-row\""
+                         "class=\"tabs\""
+                         "class=\"health-grid\""
+                         "class=\"score-card\""
+                         "class=\"components-card\""]]
+        (is (.contains body css-class)
+            (str "missing mockup class: " css-class))))
+    (testing "links the shared mockup stylesheet"
+      (is (.contains body "/assets/styles.css")
+          "index.html must link the mockup-derived stylesheet"))))
+
+(deftest ^:unit serves-mockup-stylesheet
+  (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
+        r (h {:request-method :get :uri "/assets/styles.css"})]
+    (is (= 200 (:status r)) "stylesheet must resolve under /assets/")
+    (is (.contains ^String (slurp (:body r)) ".health-grid")
+        "served stylesheet must include the mockup classes")))
