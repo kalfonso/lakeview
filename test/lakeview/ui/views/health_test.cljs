@@ -96,3 +96,33 @@
     (is (vector? out))
     (is (not (has-class? out "score-card")))
     (is (not (has-class? out "banner-error")))))
+
+;; ----- relative-time helper (issue #69 last-updated indicator) ------------
+
+(deftest panel-renders-last-refreshed-indicator
+  (testing "panel surfaces the last-refreshed delta when last-fetched-ms is supplied"
+    (let [out  (h/panel {:response        response-fixture
+                         :last-fetched-ms 1000
+                         :now-ms          11000})
+          text (text-of out)]
+      (is (re-find #"last refreshed" text))
+      (is (re-find #"10s ago" text))))
+  (testing "no indicator when last-fetched-ms is absent"
+    (let [out (h/panel {:response response-fixture :now-ms 1000})]
+      (is (not (re-find #"last refreshed" (text-of out)))))))
+
+(deftest relative-time-formats-recent-fetches
+  (testing "under 60s prints seconds"
+    (is (= "just now" (h/relative-time 0)))
+    (is (= "5s ago"   (h/relative-time 5000)))
+    (is (= "59s ago"  (h/relative-time 59000))))
+  (testing "minutes between 1 and 59"
+    (is (= "1m ago"   (h/relative-time 60000)))
+    (is (= "2m ago"   (h/relative-time 150000)))
+    (is (= "59m ago"  (h/relative-time (* 59 60000)))))
+  (testing "hours and beyond fall back to a coarse bucket"
+    (is (= "1h ago"   (h/relative-time (* 60 60 1000))))
+    (is (= "2h ago"   (h/relative-time (* 2 60 60 1000)))))
+  (testing "nil and negative inputs render as a placeholder"
+    (is (= "-" (h/relative-time nil)))
+    (is (= "-" (h/relative-time -1)))))

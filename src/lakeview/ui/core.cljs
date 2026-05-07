@@ -5,9 +5,13 @@
    Streaming render placeholder panels so the layout is testable
    end-to-end without expanding scope (per issue #40 'Out of scope').
    Catalog and table are read from `?catalog=&schema=&table=` query
-   params so the dev fixture can be opened with a deep link."
+   params so the dev fixture can be opened with a deep link.
+
+   Auto-refresh (issue #69) polls `/health` on a default 30 s cadence;
+   override with `?refresh=N` (seconds, clamped to >= 5)."
   (:require [reagent.dom.client :as rdom]
             [re-frame.core :as rf]
+            [lakeview.ui.poll :as poll]
             [lakeview.ui.views.health :as health]))
 
 (def ^:private default-table-ref
@@ -113,9 +117,12 @@
 (defonce ^:private root-instance (atom nil))
 
 (defn ^:export init []
-  (let [table-ref (table-ref-from-query)]
+  (let [table-ref   (table-ref-from-query)
+        interval-ms (or (poll/parse-refresh-param (query "refresh"))
+                        poll/default-interval-ms)]
     (rf/dispatch-sync [:app/init table-ref])
     (rf/dispatch [:health/fetch table-ref])
+    (poll/start-polling! {:table-ref table-ref :interval-ms interval-ms})
     (when-let [el (.getElementById js/document "app")]
       (when-not @root-instance
         (reset! root-instance (rdom/create-root el)))

@@ -98,6 +98,20 @@
     const fmt = new Intl.NumberFormat('en-US');
     const grade = (s) => s >= 70 ? '' : s >= 40 ? ' warn' : ' crit';
 
+    // Issue #69: auto-refresh config. Default 30s, clamped to >= 5s,
+    // override via ?refresh=N (seconds). Below the floor we'd start
+    // hammering the metadata-views path on the engine side.
+    const DEFAULT_REFRESH_MS = 30000;
+    const MIN_REFRESH_MS = 5000;
+    function refreshIntervalMs() {
+      const param = new URLSearchParams(location.search).get('refresh');
+      if (param == null || param === '') return DEFAULT_REFRESH_MS;
+      const n = parseInt(param, 10);
+      if (Number.isNaN(n)) return DEFAULT_REFRESH_MS;
+      const ms = n * 1000;
+      return Math.max(ms, MIN_REFRESH_MS);
+    }
+
     function showBanner(msg, kind) {
       const b = document.getElementById('banner');
       b.textContent = msg;
@@ -105,11 +119,34 @@
       b.style.display = msg ? 'block' : 'none';
     }
 
+    function relativeTime(deltaMs) {
+      if (deltaMs == null || deltaMs < 0) return '-';
+      if (deltaMs < 5000)    return 'just now';
+      if (deltaMs < 60000)   return Math.floor(deltaMs / 1000) + 's ago';
+      if (deltaMs < 3600000) return Math.floor(deltaMs / 60000) + 'm ago';
+      return Math.floor(deltaMs / 3600000) + 'h ago';
+    }
+
+    let lastFetchedMs = null;
+
+    function renderRefreshedIndicator() {
+      const el = document.getElementById('committed-at');
+      if (!el) return;
+      const scanned = el.dataset.scannedAt
+        ? 'last scanned ' + el.dataset.scannedAt + ' - '
+        : '';
+      const fetched = lastFetchedMs == null
+        ? ''
+        : 'refreshed ' + relativeTime(Date.now() - lastFetchedMs);
+      el.textContent = scanned + fetched;
+    }
+
     function render(view) {
       document.getElementById('result').style.display = 'block';
       document.getElementById('score').textContent = view.health.score;
-      document.getElementById('committed-at').textContent =
-        view['committed-at'] ? 'last scanned ' + view['committed-at'] : '';
+      const meta = document.getElementById('committed-at');
+      if (view['committed-at']) meta.dataset.scannedAt = view['committed-at'];
+      renderRefreshedIndicator();
       document.getElementById('result-title').textContent =
         view['table-ref'].catalog + '.' + view['table-ref'].schema +
         '.' + view['table-ref'].table;
@@ -141,7 +178,12 @@
       }
     }
 
+    let inFlight = false;
+
     async function load(catalog, schema, table, token) {
+      // Acceptance criterion: in-flight fetch is not duplicated.
+      if (inFlight) return;
+      inFlight = true;
       const url = '/api/v1/catalogs/' + encodeURIComponent(catalog) +
                   '/tables/' + encodeURIComponent(schema) +
                   '.' + encodeURIComponent(table) + '/health';
@@ -153,25 +195,50 @@
         if (!r.ok) {
           const err = await r.json().catch(() => ({title: r.statusText}));
           showBanner('error: ' + err.title + (err.detail ? ' - ' + err.detail : ''), 'error');
-          document.getElementById('result').style.display = 'none';
+          // Keep prior result visible so a transient error does not
+          // wipe the page; subsequent ticks recover automatically.
           return;
         }
         showBanner('');
-        render(await r.json());
+        const body = await r.json();
+        lastFetchedMs = Date.now();
+        render(body);
       } catch (e) {
         showBanner('network error: ' + e.message, 'error');
+      } finally {
+        inFlight = false;
       }
+    }
+
+    function currentInputs() {
+      return {
+        catalog: document.getElementById('catalog').value.trim(),
+        schema:  document.getElementById('schema').value.trim(),
+        table:   document.getElementById('table').value.trim(),
+        token:   document.getElementById('token').value.trim(),
+      };
     }
 
     document.getElementById('lookup').addEventListener('submit', (ev) => {
       ev.preventDefault();
-      load(
-        document.getElementById('catalog').value.trim(),
-        document.getElementById('schema').value.trim(),
-        document.getElementById('table').value.trim(),
-        document.getElementById('token').value.trim()
-      );
+      const i = currentInputs();
+      load(i.catalog, i.schema, i.table, i.token);
     });
+
+    // Auto-refresh tick. Skipped while the tab is hidden so background
+    // tabs do not poll. Errors keep the loop alive.
+    function tick() {
+      if (document.hidden) return;
+      const i = currentInputs();
+      if (!i.catalog || !i.schema || !i.table) return;
+      load(i.catalog, i.schema, i.table, i.token);
+    }
+
+    // Re-render the relative-time string each second so the indicator
+    // counts up between scheduler ticks (no fetch, no API load).
+    setInterval(renderRefreshedIndicator, 1000);
+
+    setInterval(tick, refreshIntervalMs());
 
     // Auto-load on first render with default values.
     document.getElementById('lookup').dispatchEvent(new Event('submit'));
