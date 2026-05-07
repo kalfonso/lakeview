@@ -60,6 +60,20 @@
     (is (zero? (:score (h/delete-burden-component
                          {:data-files 100 :delete-files 200}))))))
 
+(deftest delete-burden-zero-deletes-is-perfect-score
+  ;; docs/DESIGN.md (delete-burden section): "Score = 100 when the
+  ;; ratio is 0, 0 when the ratio is >= 1, linear in between." This
+  ;; pins the append-only happy path -- a table with zero delete files
+  ;; carries zero compaction debt, so the burden score is at the top of
+  ;; the band. Mutating `(- 1.0 ratio)` to just `ratio` in
+  ;; `lakeview.health/delete-burden-component` flips this test red,
+  ;; which is the load-bearing assertion.
+  (let [c (h/delete-burden-component {:data-files 5 :delete-files 0})]
+    (is (= 100 (:score c)) "append-only -> ratio 0 -> score 100")
+    (is (= 0.0 (:ratio c)) "displayed ratio is 0 for the no-deletes case")
+    (is (zero? (:delete-files c)))
+    (is (= 5 (:data-files c)))))
+
 (deftest storage-bloat-bands
   (testing "1x storage -> 100"
     (is (= 100 (:score (h/storage-bloat-component

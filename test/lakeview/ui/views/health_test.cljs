@@ -82,8 +82,10 @@
     (testing "composite score from API.md fixture"
       (is (re-find #"\b62\b" text)))
     (testing "every component label appears"
+      ;; "Delete burden" matches the PRD glossary "Delete file burden"
+      ;; and disambiguates the displayed score-vs-count for users.
       (doseq [label ["Small files" "Manifest bloat"
-                     "Delete files" "Storage bloat"]]
+                     "Delete burden" "Storage bloat"]]
         (is (re-find (re-pattern label) text)
             (str "missing component label: " label))))
     (testing "small-files axis renders raw counts"
