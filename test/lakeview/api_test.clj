@@ -321,7 +321,15 @@
                       "30-day trends"
                       "/trend"]]
         (is (.contains body marker)
-            (str "missing trend marker: " marker))))))
+            (str "missing trend marker: " marker))))
+
+    (testing "sparkline path uses non-scaling stroke (issue #74 follow-on)"
+      ;; preserveAspectRatio=\"none\" stretches the X axis with the
+      ;; container width and visually thickens the stroke. Pin the
+      ;; stroke to device pixels via vector-effect so it stays at
+      ;; 1.5px no matter how wide the spark-svg renders.
+      (is (.contains body "vector-effect=\"non-scaling-stroke\"")
+          "spark-svg path must carry vector-effect=non-scaling-stroke"))))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})

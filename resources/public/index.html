@@ -408,7 +408,11 @@
         '<div class="spark-label">' + s.label + '</div>' +
         (d
           ? '<svg class="spark-svg" viewBox="0 0 320 30" preserveAspectRatio="none">' +
-              '<path d="' + d + '" fill="none" stroke="#10b981" stroke-width="1.5"/>' +
+              // vector-effect="non-scaling-stroke" keeps the line at
+              // 1.5 device pixels regardless of how wide the .spark-svg
+              // renders -- preserveAspectRatio="none" otherwise stretches
+              // the stroke with the X axis and the line reads as thick.
+              '<path d="' + d + '" fill="none" stroke="#10b981" stroke-width="1.5" vector-effect="non-scaling-stroke"/>' +
             '</svg>'
           : '<div class="spark-svg" style="color:#484f58;font-size:11px;text-align:center">awaiting more points</div>') +
         '<div class="spark-cur">' + formatTrendCurrent(s.name, last) + '</div>' +
