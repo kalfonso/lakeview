@@ -64,8 +64,10 @@
                              :interval-ms 600000}}
           sys   (system/start! cfg)]
       (try
-        (testing "system returns a scanner handle per bootstrapped table"
-          (is (= 3 (count (:scanners sys)))))
+        (testing "system runs both health and timeline scanners per table (issue #54/#55)"
+          ;; Each bootstrapped table gets a health scanner AND a timeline
+          ;; scanner; 3 tables -> 6 loops.
+          (is (= 6 (count (:scanners sys)))))
 
         (testing "datasource is open and tables row count matches"
           (let [cid (-> (jdbc/execute-one!

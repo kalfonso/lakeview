@@ -85,12 +85,22 @@
                                          (merge {:port 8090 :join? false} http)))
         targets       (collect-scanner-targets cfg (:scanner-targets bootstrap-out))
         scanner-hs    (when (and (seq targets) engine-rec)
-                        (mapv (fn [t]
-                                (scanner/scanner-loop!
-                                 (assoc t
-                                        :datasource datasource
-                                        :engine engine-rec)))
-                              targets))]
+                        ;; Each target spawns TWO loops: a health scan
+                        ;; (default :scan-fn) and a timeline scan that
+                        ;; persists snapshot history. Distinct advisory-
+                        ;; lock keys keep them from serializing.
+                        (vec
+                         (mapcat
+                          (fn [t]
+                            (let [base (assoc t
+                                              :datasource datasource
+                                              :engine engine-rec)]
+                              [(scanner/scanner-loop! base)
+                               (scanner/scanner-loop!
+                                (assoc base
+                                       :scan-fn scanner/timeline-scan-once!
+                                       :days 30))]))
+                          targets)))]
     {:datasource datasource
      :engine     engine-rec
      :handler    handler
