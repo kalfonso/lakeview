@@ -16,7 +16,8 @@
             [next.jdbc.result-set :as rs]
             [reitit.ring :as ring]
             [lakeview.json :as ljson]
-            [lakeview.persistence :as p]))
+            [lakeview.persistence :as p]
+            [lakeview.timeline :as timeline]))
 
 (defn- problem
   "Build an `application/problem+json` body per `docs/API.md` §1.6."
@@ -247,6 +248,51 @@
                           :bucket    bucket
                           :series    series}))))))
 
+(defn- snapshot-row->wire
+  "Map a persisted snapshot row to the engine-shape (snake_case) the
+   timeline panel and `lakeview.timeline/analyze` consume. Files-added/
+   deleted/total-bytes/engine come from the verbatim `:summary` JSONB
+   we stored at scan time."
+  [row]
+  (let [s (or (:summary row) {})]
+    {:snapshot_id        (:snapshot-id row)
+     :parent_id          (:parent-snapshot-id row)
+     :committed_at       (->iso (:committed-at row))
+     :operation          (:operation row)
+     :schema_id          (:schema-id row)
+     :files_added        (:files_added s)
+     :files_deleted      (:files_deleted s)
+     :total_bytes_after  (:total_bytes_after s)
+     :engine             (or (:engine-name row) (:engine s))}))
+
+(defn- timeline-handler [{::keys [datasource]}]
+  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+    (let [cat            (find-catalog datasource catalog-id)
+          [schema table] (split-schema-table table-ident)
+          n-days         (parse-days (query-param req "days"))]
+      (cond
+        (or (nil? schema) (nil? table))
+        (problem {:status 400 :title "Invalid table identifier"
+                  :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                  :instance (:uri req)})
+
+        (nil? cat)
+        (problem {:status 404 :title "Catalog not found"
+                  :detail (str "Catalog '" catalog-id "' is not registered.")
+                  :instance (:uri req)})
+
+        :else
+        (let [tref     {:catalog (:name cat) :schema schema :table table}
+              table-id (p/find-table-id datasource (->table-ref tref))
+              rows     (p/read-recent-snapshots datasource
+                                                {:table-id table-id
+                                                 :days     n-days})
+              wire     (mapv snapshot-row->wire rows)]
+          (json-response {:table-ref tref
+                          :days      n-days
+                          :snapshots wire
+                          :summary   (timeline/analyze wire)}))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -281,7 +327,9 @@
      ["/catalogs/:catalog-id/tables/:table-ident/health"
       {:get (health-handler {::datasource datasource})}]
      ["/catalogs/:catalog-id/tables/:table-ident/trend"
-      {:get (trend-handler {::datasource datasource})}]]]
+      {:get (trend-handler {::datasource datasource})}]
+     ["/catalogs/:catalog-id/tables/:table-ident/timeline"
+      {:get (timeline-handler {::datasource datasource})}]]]
    {}))
 
 (defn handler

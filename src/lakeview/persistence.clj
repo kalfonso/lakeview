@@ -148,6 +148,87 @@
              opts)]
     {:id (:id row) :started-at (:started-at row)}))
 
+;; ---- snapshots (timeline; issue #54) ----------------------------------
+
+(defn- ->long
+  "Coerce a numeric-looking value (string or number) to a Long, or nil
+   when the value is missing or unparseable. Trino returns the
+   `summary['added-data-files']` extracts as varchar, so the SQL row
+   shape is heterogeneous."
+  [v]
+  (cond
+    (nil? v)         nil
+    (number? v)      (long v)
+    (string? v)      (try (Long/parseLong v) (catch Exception _ nil))
+    :else            nil))
+
+(defn- ->offset-dt ^java.time.OffsetDateTime [v]
+  (cond
+    (instance? java.time.OffsetDateTime v) v
+    (instance? java.sql.Timestamp v) (.atOffset (.toInstant ^java.sql.Timestamp v)
+                                                ZoneOffset/UTC)
+    (string? v) (java.time.OffsetDateTime/parse v)
+    :else nil))
+
+(defn upsert-snapshots!
+  "Batch-insert snapshot rows for a table. Idempotent on
+   `(table_id, snapshot_id)` -- the existing
+   `snapshots_table_snapshot_unique` constraint dedupes silently via
+   ON CONFLICT DO NOTHING.
+
+   `:rows` is a seq of maps in the engine's snake-case shape (see
+   `lakeview.sql.trino/snapshot-timeline-sql`):
+     :snapshot_id :parent_id :committed_at :operation
+     :files_added :files_deleted :total_bytes_after :engine
+
+   Returns `{:inserted N}` -- the count of rows the INSERT actually
+   accepted (skipped duplicates do not count)."
+  [ds {:keys [table-id rows]}]
+  (if (or (nil? table-id) (empty? rows))
+    {:inserted 0}
+    (let [params (mapv (fn [r]
+                         [table-id
+                          (->long (:snapshot_id r))
+                          (->long (:parent_id r))
+                          (->offset-dt (:committed_at r))
+                          (:operation r)
+                          (->long (:schema_id r))
+                          (->jsonb r)
+                          (:engine r)])
+                       rows)
+          values (str/join "," (repeat (count params) "(?,?,?,?,?,?,?,?)"))
+          flat   (reduce into [] params)
+          result (jdbc/execute!
+                  ds
+                  (into [(str "INSERT INTO snapshots
+                                 (table_id, snapshot_id, parent_snapshot_id,
+                                  committed_at, operation, schema_id,
+                                  summary, engine_name)
+                               VALUES " values "
+                               ON CONFLICT (table_id, snapshot_id) DO NOTHING
+                               RETURNING id")]
+                        flat))]
+      {:inserted (count result)})))
+
+(defn read-recent-snapshots
+  "Read snapshot rows for a table within the last `:days` days,
+   newest committed_at first. Returns the persisted shape:
+     {:snapshot-id :parent-snapshot-id :committed-at :operation
+      :schema-id :engine-name :summary <map>}"
+  [ds {:keys [table-id days]}]
+  (when (and table-id (pos-int? days))
+    (let [rows (jdbc/execute!
+                ds
+                ["SELECT snapshot_id, parent_snapshot_id, committed_at,
+                         operation, schema_id, engine_name, summary
+                    FROM snapshots
+                   WHERE table_id = ?
+                     AND committed_at > now() - (? || ' day')::interval
+                   ORDER BY committed_at DESC"
+                 table-id (str days)]
+                opts)]
+      (mapv (fn [r] (update r :summary read-jsonb)) rows))))
+
 (defn finish-scan-run!
   "Flip a scan-run row to `completed` or `failed` and stamp finished_at +
    duration_ms. `error` is optional and stored as JSONB."

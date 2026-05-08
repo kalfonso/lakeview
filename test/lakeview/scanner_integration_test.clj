@@ -38,6 +38,19 @@
       (.contains ^String sql "manifests")
       [{:manifest_count 311 :avg_files_per_manifest 40.0
         :total_manifest_bytes 18234556}]
+      ;; Timeline SQL queries `<catalog>.<schema>.<table>$snapshots`
+      ;; with `committed_at`-derived columns. Route on the SELECT
+      ;; clause rather than the FROM since several other queries
+      ;; also FROM $snapshots.
+      (.contains ^String sql "SELECT snapshot_id, parent_id, committed_at, operation,")
+      [{:snapshot_id 1001 :parent_id nil
+        :committed_at "2026-04-29T10:00:00.000Z"
+        :operation "append" :files_added "10" :files_deleted "0"
+        :total_bytes_after "10000" :engine "spark/3.5.0"}
+       {:snapshot_id 1002 :parent_id 1001
+        :committed_at "2026-04-29T11:00:00.000Z"
+        :operation "append" :files_added "5" :files_deleted "0"
+        :total_bytes_after "15000" :engine "spark/3.5.0"}]
       (.contains ^String sql "added-files-size")  ; all-referenced-bytes-sql
       [{:all_referenced_bytes 612000000000 :snapshot_count 87}]
       (.contains ^String sql "data_files,") ; delete-file-count-sql
@@ -136,3 +149,49 @@
             (.setInt stmt 1 (int catalog-id))
             (.setInt stmt 2 (int table-id))
             (.executeQuery stmt)))))))
+
+(deftest ^:integration timeline-scan-writes-and-reads-back
+  ;; Issue #54 / #55: timeline scanner persists snapshot rows so the
+  ;; /timeline endpoint can serve a normalized response without
+  ;; re-querying Trino on every call.
+  (if (skip?)
+    (println "[skip] timeline-scan -- Postgres unreachable")
+    (let [datasource (ds)
+          _          (migrations/migrate! {:jdbcUrl pg-url})
+          tenant-id  (UUID/randomUUID)
+          tag        (subs (str (UUID/randomUUID)) 0 8)
+          {:keys [catalog-id table-id]} (seed-table! datasource tag tenant-id)
+          eng        (->ScriptedEngine :scripted (atom []))
+          tref       {:catalog "iceberg" :schema tag :table "customers"}
+          cfg        {:datasource datasource :engine eng
+                      :tenant-id tenant-id
+                      :catalog-id catalog-id :table-id table-id
+                      :table-ref tref
+                      :days 30}]
+      (testing "first scan persists every row from the engine"
+        (let [r (scanner/timeline-scan-once! cfg)]
+          (is (= :ok (:status r)) (str "got " r))
+          (is (= 2 (:rows-written r)) "two scripted snapshots inserted")))
+
+      (testing "second scan is idempotent (ON CONFLICT DO NOTHING)"
+        (let [r (scanner/timeline-scan-once! cfg)]
+          (is (= :ok (:status r)))
+          (is (zero? (:rows-written r))
+              "re-running the scan does not duplicate snapshot rows")))
+
+      (testing "read-recent-snapshots returns rows newest first"
+        (let [rows (p/read-recent-snapshots datasource
+                                            {:table-id table-id :days 30})]
+          (is (= 2 (count rows)))
+          (is (= [1002 1001] (mapv :snapshot-id rows))
+              "newest committed_at first")))
+
+      (testing "scan_runs row records the timeline scan kind"
+        (let [r (jdbc/execute-one!
+                 datasource
+                 ["SELECT scan_kind, status FROM scan_runs
+                     WHERE table_id = ? AND scan_kind = 'timeline'
+                     ORDER BY started_at DESC LIMIT 1" table-id]
+                 {:builder-fn rs/as-unqualified-kebab-maps})]
+          (is (= "timeline" (:scan-kind r)))
+          (is (= "completed" (:status r))))))))

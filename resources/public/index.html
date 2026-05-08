@@ -108,7 +108,6 @@
       <div class="tabs">
         <div class="tab active" data-tab="health">Health</div>
         <div class="tab" data-tab="storage">Storage</div>
-        <div class="tab" data-tab="timeline">Timeline</div>
         <div class="tab" data-tab="schema">Schema</div>
         <div class="tab" data-tab="snapshots">Snapshots</div>
       </div>
@@ -149,14 +148,11 @@
       <div id="tab-storage" class="panel">
         <div class="placeholder-card">Storage view ships in slice 3 (PRD view 3).</div>
       </div>
-      <div id="tab-timeline" class="panel">
-        <div class="placeholder-card">Change timeline ships in slice 2 (PRD view 2).</div>
-      </div>
       <div id="tab-schema" class="panel">
         <div class="placeholder-card">Schema evolution ships in slice 5 (PRD view 5).</div>
       </div>
       <div id="tab-snapshots" class="panel">
-        <div class="placeholder-card">Per-snapshot detail follows the timeline slice.</div>
+        <div class="placeholder-card">Per-snapshot detail (operation, files added/deleted, engine) ships in a follow-up.</div>
       </div>
 
     </div>
@@ -468,9 +464,9 @@
       renderStats(view);
       renderScoreCard(view);
       renderComponents(view);
-      // Refresh sparklines on the same tick. Distinct fetch (different
-      // endpoint) but no in-flight dedup needed -- a stalled trend
-      // call doesn't block /health.
+      // Refresh sparklines on the same tick. Distinct fetch
+      // (different endpoint) -- a stalled trend call does not
+      // block /health.
       loadTrend();
     } catch (e) {
       showBanner('network error: ' + e.message, 'error');
