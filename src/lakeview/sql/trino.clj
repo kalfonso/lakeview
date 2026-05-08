@@ -68,6 +68,15 @@
     (throw (ex-info "days must be a positive integer" {:days days})))
   (str
    "SELECT snapshot_id, parent_id, committed_at, operation,\n"
+   ;; Trino's `$snapshots` metadata view does not expose a `schema_id`
+   ;; column (verified via SHOW COLUMNS); reading it raises a parse
+   ;; error before the query even reaches the engine. The schema-id
+   ;; transitions list (API.md §4.2) is therefore empty in v1 -- a
+   ;; v2 acquisition path that touches the Iceberg Java library can
+   ;; populate it. Iceberg sometimes leaves the value in
+   ;; summary['schema-id']; expose it through element_at so analytics
+   ;; that DO get a value (e.g. spark commits) still benefit.
+   "  CAST(element_at(summary, 'schema-id') AS BIGINT) AS schema_id,\n"
    "  element_at(summary, 'added-data-files') AS files_added,\n"
    "  element_at(summary, 'deleted-data-files') AS files_deleted,\n"
    "  element_at(summary, 'total-files-size') AS total_bytes_after,\n"

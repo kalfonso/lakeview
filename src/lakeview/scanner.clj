@@ -1,19 +1,17 @@
 (ns lakeview.scanner
-  "Single-table health scanner.
+  "Single-table health and timeline scanner.
 
-   `scan-once!` is the unit of work: it acquires a Postgres advisory lock
-   keyed on `(catalog-id, table-id)`, runs `lakeview.views/health-view`
-   through the configured engine, and writes the result to the metrics
-   store via `lakeview.persistence`.
+   `scan-once!` runs `lakeview.views/health-view` and persists metrics
+   under a `(catalog-id, table-id)` advisory lock.
 
-   `scanner-loop!` runs `scan-once!` on a fixed interval inside a
-   `core.async` go-loop. Returns a map containing a `:stop!` thunk that
-   shuts the loop cleanly.
+   `timeline-scan-once!` runs `lakeview.views/timeline-view` and
+   upserts snapshot rows under a distinct `(-catalog-id, table-id)`
+   advisory lock so health and timeline never serialize against each
+   other.
 
-   The advisory lock is essential: two replicas of the scanner inserting
-   into `metrics` at the same `observed_at` would either deadlock on the
-   PK or race to overwrite each other. Take it once per scan, release on
-   exit (success or failure)."
+   `scanner-loop!` runs whichever `:scan-fn` it is given on a fixed
+   interval inside a `core.async` go-loop. Returns a map with a
+   `:stop!` thunk."
   (:require [clojure.core.async :as a]
             [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
@@ -107,34 +105,100 @@
       (finally
         (.close conn)))))
 
+(defn- timeline-advisory-key
+  "Distinct lock space from `advisory-key`: negate the catalog-id so
+   health and timeline scans for the same table do not serialize
+   against each other. INT4 includes negatives, so the value is a
+   valid `pg_try_advisory_lock(int, int)` argument."
+  [catalog-id table-id]
+  [(int (- (int catalog-id))) (int table-id)])
+
+(defn timeline-scan-once!
+  "Run one timeline scan cycle for `table-ref`:
+
+     1. acquire `pg_try_advisory_lock(-catalog-id, table-id)`
+     2. start a `scan_kind = 'timeline'` row
+     3. invoke `views/timeline-view` through the engine
+     4. upsert the rows via `persistence/upsert-snapshots!`
+     5. mark the scan-run completed (or failed)
+
+   Returns one of:
+     {:status :ok      :scan-run-id ... :rows-written N}
+     {:status :skipped :reason :advisory-lock-busy}
+     {:status :failed  :error <ex-info>}
+
+   `:days` defaults to 30 and bounds the snapshot window the engine
+   query asks for. `rows-written` reflects newly inserted rows --
+   re-running an idempotent scan returns 0."
+  [{:keys [datasource engine tenant-id catalog-id table-id table-ref days]
+    :or   {days 30}}]
+  (let [conn (jdbc/get-connection datasource)]
+    (try
+      (with-advisory-lock
+        conn (timeline-advisory-key catalog-id table-id)
+        (fn [conn]
+          (let [run (p/start-scan-run! conn
+                                       {:tenant-id  tenant-id
+                                        :table-id   table-id
+                                        :catalog-id catalog-id
+                                        :engine-id  (let [eid (:id engine)]
+                                                      (if (keyword? eid) (name eid) (str eid)))
+                                        :scan-kind  "timeline"
+                                        :acquisition-mode "query-engine"})]
+            (try
+              (let [view (views/timeline-view engine table-ref days)
+                    res  (p/upsert-snapshots! conn
+                                              {:table-id table-id
+                                               :rows (:snapshots view)})]
+                (p/finish-scan-run! conn {:scan-run-id (:id run)
+                                          :status "completed"
+                                          :rows-scanned (count (:snapshots view))})
+                {:status :ok
+                 :scan-run-id (:id run)
+                 :rows-written (:inserted res)})
+              (catch Throwable t
+                (log/warn t "timeline scan failed for" table-ref)
+                (p/finish-scan-run!
+                 conn
+                 {:scan-run-id (:id run)
+                  :status "failed"
+                  :error {:type (.getName (class t))
+                          :message (.getMessage t)}})
+                {:status :failed :error t})))))
+      (finally
+        (.close conn)))))
+
 (defn scanner-loop!
-  "Run `scan-once!` on a fixed interval until `(stop!)` is called.
+  "Run a scan function on a fixed interval until `(stop!)` is called.
 
    Config:
-     :datasource           -- next.jdbc datasource for Postgres
-     :engine               -- a `lakeview.engine/QueryEngine`
-     :tenant-id            -- UUID
-     :catalog-id           -- BIGINT primary key in `catalogs`
-     :table-id             -- BIGINT primary key in `tables`
-     :table-ref            -- {:catalog :schema :table}
-     :interval-ms          -- (default 300_000 ms = 5 min)
-     :on-tick              -- optional fn called with each scan result
+     :datasource    next.jdbc datasource for Postgres
+     :engine        a `lakeview.engine/QueryEngine`
+     :tenant-id     UUID
+     :catalog-id    BIGINT primary key in `catalogs`
+     :table-id      BIGINT primary key in `tables`
+     :table-ref     {:catalog :schema :table}
+     :scan-fn       function called as (scan-fn cfg). Defaults to
+                    `scan-once!` (health scan); pass
+                    `timeline-scan-once!` for the snapshot-history loop.
+     :interval-ms   default 300_000 ms = 5 min
+     :on-tick       optional fn called with each scan result
 
-   `scan-once!` performs blocking JDBC + Trino I/O. Running it inline on
-   a `core.async` go-loop dispatch thread would tie up one of the (small)
+   The scan-fn runs blocking JDBC + Trino I/O. Running it inline on a
+   `core.async` go-loop dispatch thread would tie up one of the (small)
    default dispatch pool threads for the duration of the scan. We
-   therefore offload each tick to `a/thread` and `a/<!` the result back
-   into the loop -- the go-loop only ever holds a dispatch thread while
-   parking on a channel.
+   therefore offload each tick to `a/thread`.
 
    Returns {:stop! (fn []) :stopped (promise)}."
-  [{:keys [interval-ms on-tick] :or {interval-ms 300000} :as cfg}]
+  [{:keys [interval-ms on-tick scan-fn]
+    :or   {interval-ms 300000 scan-fn scan-once!}
+    :as   cfg}]
   (let [stop-ch (a/chan)
         done    (promise)]
     (a/go-loop []
       (let [scan-ch (a/thread
                       (try
-                        (scan-once! cfg)
+                        (scan-fn cfg)
                         (catch Throwable t
                           (log/error t "scanner-loop! tick errored")
                           {:status :failed :error t})))
