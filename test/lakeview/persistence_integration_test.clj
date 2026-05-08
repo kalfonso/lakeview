@@ -258,3 +258,80 @@
                                       :metric-names ["health.score"]
                                       :since t1
                                       :bucket "year; DROP TABLE metrics; --"})))))))
+
+(def ^:private snapshot-rows
+  "Verbatim shape from `lakeview.sql.trino/snapshot-timeline-sql`:
+   snake-case keys, summary preserved as-is. Used for the upsert
+   round-trip test."
+  [{:snapshot_id 1001 :parent_id nil :committed_at "2026-04-29T10:00:00.000Z"
+    :operation "append" :files_added "10" :files_deleted "0"
+    :total_bytes_after "10000" :engine "kafka-connect-iceberg/1.10.1"}
+   {:snapshot_id 1002 :parent_id 1001 :committed_at "2026-04-29T11:00:00.000Z"
+    :operation "append" :files_added "5" :files_deleted "0"
+    :total_bytes_after "15000" :engine "kafka-connect-iceberg/1.10.1"}
+   {:snapshot_id 1003 :parent_id 1002 :committed_at "2026-04-30T09:00:00.000Z"
+    :operation "overwrite" :files_added "0" :files_deleted "3"
+    :total_bytes_after "15000" :engine "spark/3.5.0"}])
+
+(deftest ^:integration upsert-snapshots-roundtrip
+  ;; Issue #55 / #54 backend: the timeline panel needs persisted
+  ;; snapshot rows so the REST layer can serve a normalized response
+  ;; without re-querying Trino on every request.
+  (if (skip?)
+    (println "[skip] persistence-snapshots -- Postgres unreachable")
+    (let [ds         (ds)
+          tenant-id  (UUID/randomUUID)
+          tag        (str "snap-" (subs (str (UUID/randomUUID)) 0 8))
+          _          (migrations/migrate! {:jdbcUrl pg-url})
+          catalog-id (p/upsert-catalog! ds {:tenant-id tenant-id
+                                            :name (str "cat-" tag)
+                                            :type "rest"
+                                            :config {}})
+          ns-id      (p/upsert-namespace! ds {:catalog-id catalog-id :parts ["demo"]})
+          table-ref  (str "iceberg." tag ".customers")
+          table-id   (p/upsert-table! ds {:catalog-id   catalog-id
+                                          :namespace-id ns-id
+                                          :name         "customers"
+                                          :table-ref    table-ref
+                                          :format-version 2})]
+
+      (testing "first write inserts every row"
+        (let [{:keys [inserted]} (p/upsert-snapshots! ds {:table-id table-id
+                                                          :rows snapshot-rows})]
+          (is (= 3 inserted))))
+
+      (testing "second write of the same rows is a no-op (UNIQUE constraint dedupes)"
+        (let [{:keys [inserted]} (p/upsert-snapshots! ds {:table-id table-id
+                                                          :rows snapshot-rows})]
+          (is (= 0 inserted) "ON CONFLICT DO NOTHING -> 0 newly inserted")))
+
+      (testing "read-recent-snapshots returns rows newest first"
+        (let [rows (p/read-recent-snapshots ds {:table-id table-id :days 30})]
+          (is (= 3 (count rows)))
+          (is (= [1003 1002 1001] (mapv :snapshot-id rows))
+              "newest committed_at first")))
+
+      (testing "summary JSONB preserves raw engine row keys"
+        (let [rows (p/read-recent-snapshots ds {:table-id table-id :days 30})
+              top  (first rows)]
+          (is (= "overwrite" (:operation top)))
+          ;; Break-out columns populated from summary['engine-name'] /
+          ;; explicit `engine` key on the SQL row.
+          (is (= "spark/3.5.0" (:engine-name top))
+              "engine column is broken out for cheap filtering")
+          (is (map? (:summary top)) "raw summary preserved as map")))
+
+      (testing ":days window excludes stale rows"
+        ;; Insert a row with committed_at 200 days ago.
+        (p/upsert-snapshots!
+         ds {:table-id table-id
+             :rows [{:snapshot_id 9001
+                     :parent_id nil
+                     :committed_at "2025-10-15T00:00:00.000Z"
+                     :operation "append"
+                     :files_added "1" :files_deleted "0"
+                     :total_bytes_after "100"
+                     :engine "spark"}]})
+        (let [rows (p/read-recent-snapshots ds {:table-id table-id :days 30})]
+          (is (every? #(>= (:snapshot-id %) 1001) rows)
+              "200-day-old row excluded by :days 30"))))))
