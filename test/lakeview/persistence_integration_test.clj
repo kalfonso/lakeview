@@ -336,6 +336,55 @@
           (is (every? #(>= (:snapshot-id %) 1001) rows)
               "200-day-old row excluded by :days 30"))))))
 
+(deftest ^:integration rollback-to-undoes-down-to-target-id
+  ;; The operator-facing `rollback-to!` should undo every applied
+  ;; migration with id > target, newest first. target=0 unwinds the
+  ;; whole stack. target greater than max is a no-op.
+  (if (skip?)
+    (println "[skip] rollback-to -- Postgres unreachable")
+    (let [schema     (str "rt_" (subs (str (UUID/randomUUID)) 0 8))
+          base-url   (or (System/getenv "LAKEVIEW_PG_URL")
+                         "jdbc:postgresql://localhost:5432/lakeview?user=lakeview&password=lakeview")
+          scoped-url (str base-url
+                          (if (.contains ^String base-url "?") "&" "?")
+                          "currentSchema=" schema)
+          parent-ds  (jdbc/get-datasource {:jdbcUrl base-url})
+          tables-in  (fn []
+                       (->> (jdbc/execute!
+                             parent-ds
+                             ["SELECT tablename FROM pg_tables WHERE schemaname = ?"
+                              schema]
+                             {:builder-fn next.jdbc.result-set/as-unqualified-kebab-maps})
+                            (map :tablename)
+                            set))]
+      (jdbc/execute! parent-ds [(str "CREATE SCHEMA \"" schema "\"")])
+      (try
+        (migrations/migrate! {:jdbcUrl scoped-url})
+        (testing "rollback-to a target id leaves earlier migrations applied"
+          (migrations/rollback-to! {:jdbcUrl scoped-url} 2)
+          (let [t (tables-in)]
+            (is (contains? t "catalogs")     "001 stays applied")
+            (is (contains? t "snapshots")    "002 stays applied")
+            (is (not (contains? t "scan_runs")) "003 rolled back")
+            (is (not (contains? t "findings"))  "004 rolled back")))
+
+        (testing "rollback-to 0 unwinds everything"
+          (migrations/rollback-to! {:jdbcUrl scoped-url} 0)
+          (is (empty? (clojure.set/intersection
+                       (tables-in)
+                       #{"catalogs" "snapshots" "scan_runs" "findings"}))))
+
+        (testing "rollback-to greater than max is a no-op"
+          (migrations/migrate! {:jdbcUrl scoped-url})
+          (let [before (tables-in)]
+            (migrations/rollback-to! {:jdbcUrl scoped-url} 99)
+            (is (= before (tables-in))
+                "no rollbacks happen when target exceeds the highest applied id")))
+
+        (finally
+          (jdbc/execute! parent-ds
+                         [(str "DROP SCHEMA \"" schema "\" CASCADE")]))))))
+
 (deftest ^:integration migrate-and-rollback-round-trip
   ;; Issue #38 acceptance: migrations apply cleanly AND the
   ;; `-down.sql` files roll back cleanly. Isolated to a per-run
