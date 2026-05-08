@@ -266,6 +266,82 @@
           (is (= "week" (bucket-for 91)))
           (is (= "week" (bucket-for 365))))))))
 
+(deftest ^:unit timeline-endpoint-shape
+  ;; docs/API.md §4.2 ground truth. The handler resolves the catalog,
+  ;; reads persisted snapshots, projects each row back to the engine's
+  ;; snake_case shape under :snapshots, and runs `timeline/analyze`
+  ;; for the kebab-case :summary block.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        committed   (java.time.OffsetDateTime/of
+                     2026 4 29 22 0 0 0 java.time.ZoneOffset/UTC)
+        snapshot-row {:snapshot-id        1001
+                      :parent-snapshot-id nil
+                      :committed-at       committed
+                      :operation          "append"
+                      :schema-id          2
+                      :engine-name        "spark/3.5.0"
+                      :summary            {:files_added "14"
+                                           :files_deleted "0"
+                                           :total_bytes_after "412334566677"}}
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM snapshots"     [snapshot-row]})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/timeline"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                 (:table-ref body)))
+          (is (= 30 (:days body)) "default window is 30 days")
+          (testing "snapshot rows preserve the engine's snake_case shape"
+            (let [s (first (:snapshots body))]
+              (is (= 1001 (:snapshot_id s)))
+              (is (= "append" (:operation s)))
+              (is (= "14" (:files_added s)))
+              (is (= "spark/3.5.0" (:engine s)))))
+          (testing "summary block carries the analyze output"
+            (let [summary (:summary body)]
+              (is (= 1 (get-in summary [:totals :commits])))
+              (is (= 14 (get-in summary [:totals :files-added])))
+              (is (contains? (:operations summary) :append)
+                  "operations is keyed by op string"))))))))
+
+(deftest ^:unit timeline-endpoint-respects-days
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM snapshots"     []})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (testing "?days=7 narrows the window"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/timeline"
+                      :query-string "days=7"})
+                body (ljson/read (:body r))]
+            (is (= 7 (:days body)))
+            (is (= [] (:snapshots body)) "no rows -> empty snapshot list")))
+        (testing "?days=400 clamps to 365"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/timeline"
+                      :query-string "days=400"})
+                body (ljson/read (:body r))]
+            (is (= 365 (:days body)))))))))
+
+(deftest ^:unit timeline-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/timeline"})]
+          (is (= 404 (:status r))))))))
+
 (deftest ^:unit trend-endpoint-404-when-catalog-missing
   (let [stub (stub-ds {#"FROM catalogs" nil})
         h    (api/handler {:datasource stub :auth {}})]
@@ -329,7 +405,9 @@
       ;; stroke to device pixels via vector-effect so it stays at
       ;; 1.5px no matter how wide the spark-svg renders.
       (is (.contains body "vector-effect=\"non-scaling-stroke\"")
-          "spark-svg path must carry vector-effect=non-scaling-stroke"))))
+          "spark-svg path must carry vector-effect=non-scaling-stroke"))
+
+))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
