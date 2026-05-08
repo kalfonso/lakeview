@@ -333,7 +333,20 @@
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
-        r (h {:request-method :get :uri "/assets/styles.css"})]
+        r (h {:request-method :get :uri "/assets/styles.css"})
+        css ^String (slurp (:body r))]
     (is (= 200 (:status r)) "stylesheet must resolve under /assets/")
-    (is (.contains ^String (slurp (:body r)) ".health-grid")
-        "served stylesheet must include the mockup classes")))
+    (is (.contains css ".health-grid")
+        "served stylesheet must include the mockup classes")
+    (testing "spark-card classes are served (issue #74)"
+      ;; Without the .spark-* rules the sparkline rows stack vertically
+      ;; and the card has no rounded chrome -- exactly the regression
+      ;; the user reported. Pin the rules so a future trim of the
+      ;; stylesheet trips CI.
+      (doseq [klass [".spark-card"
+                     ".spark-row"
+                     ".spark-label"
+                     ".spark-svg"
+                     ".spark-cur"]]
+        (is (.contains css klass)
+            (str "missing spark rule: " klass))))))

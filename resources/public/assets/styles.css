@@ -95,3 +95,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .banner-error{background:#2d0d12;color:#f85149;border:1px solid #b62324}
 .banner-info{background:#0d1f3c;color:#58a6ff;border:1px solid #1f6feb}
 .placeholder{padding:24px;border:1px dashed #21262d;border-radius:6px;color:#6e7681;text-align:center;font-size:12px}
+/* 30-day trend sparklines (issue #74) -- ported verbatim from
+   mockups/lakeview_ui.html so the spark-card matches the
+   components-card chrome and the rows lay out left-to-right. */
+.spark-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:14px 16px}
+.spark-row{display:flex;align-items:center;gap:14px;font-size:12px;padding:6px 0;border-bottom:1px solid #1c2128}
+.spark-row:last-child{border-bottom:none}
+.spark-label{width:140px;color:#c9d1d9}
+.spark-svg{flex:1;height:30px}
+.spark-cur{font-family:'SFMono-Regular',Consolas,monospace;color:#8b949e;width:80px;text-align:right;font-size:11px}
