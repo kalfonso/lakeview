@@ -150,7 +150,60 @@
         <div class="placeholder-card">Storage view ships in slice 3 (PRD view 3).</div>
       </div>
       <div id="tab-timeline" class="panel">
-        <div class="placeholder-card">Change timeline ships in slice 2 (PRD view 2).</div>
+        <!-- Change Timeline (PRD view 2 / issue #55). Totals strip on
+             top, then operation + engine mix chips, then the raw
+             snapshots table newest-first. The "what happened over the
+             weekend" view per the mockup. -->
+        <div class="stats-row" id="timeline-totals">
+          <div class="stat-card">
+            <div class="stat-label">commits</div>
+            <div class="stat-value" id="tl-commits">-</div>
+            <div class="stat-sub">last 30 days</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">files added</div>
+            <div class="stat-value" id="tl-added">-</div>
+            <div class="stat-sub">across the window</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">files deleted</div>
+            <div class="stat-value" id="tl-deleted">-</div>
+            <div class="stat-sub">across the window</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">engines</div>
+            <div class="stat-value" id="tl-engines">-</div>
+            <div class="stat-sub" id="tl-engines-sub">distinct producers</div>
+          </div>
+        </div>
+
+        <div class="components-card" id="timeline-mix-card">
+          <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">Operation mix</div>
+          <div id="tl-operations" class="legend"></div>
+          <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin:14px 0 10px">Engine mix</div>
+          <div id="tl-engines-mix" class="legend"></div>
+        </div>
+
+        <div class="table-wrap">
+          <div class="section-head">
+            <span class="section-head-title">Snapshots - newest first</span>
+            <span id="tl-empty" class="mono" style="display:none">collecting history...</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>committed_at</th>
+                <th>operation</th>
+                <th class="num">files added</th>
+                <th class="num">files deleted</th>
+                <th>engine</th>
+                <th class="num">schema</th>
+                <th class="num">snapshot id</th>
+              </tr>
+            </thead>
+            <tbody id="tl-rows"></tbody>
+          </table>
+        </div>
       </div>
       <div id="tab-schema" class="panel">
         <div class="placeholder-card">Schema evolution ships in slice 5 (PRD view 5).</div>
@@ -439,6 +492,83 @@
     } catch (_e) { /* ignore -- next tick covers transient failures */ }
   }
 
+  // ---- Timeline (PRD view 2 / issue #55) -------------------------------
+
+  function fmtTimelineDate(iso) {
+    if (!iso) return '-';
+    try {
+      const d = new Date(iso);
+      // Compact "MMM DD HH:mm" -- enough to spot weekend churn at a glance
+      // without hogging table width.
+      return d.toLocaleString('en-US',
+        {month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit',
+         hour12: false});
+    } catch (_e) { return iso; }
+  }
+
+  function renderTimelineMixChips(hostId, mix) {
+    const host = document.getElementById(hostId);
+    const entries = Object.entries(mix || {});
+    if (!entries.length) {
+      host.innerHTML = '<span class="legend-item" style="color:#484f58">no rows in window</span>';
+      return;
+    }
+    host.innerHTML = entries
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => '<span class="legend-item"><span class="op-dot op-' +
+                       (k === 'append' || k === 'overwrite' || k === 'delete' || k === 'replace'
+                          ? k : 'append') + '"></span>' +
+                       k + ' <span class="mono">' + v + '</span></span>')
+      .join('');
+  }
+
+  function renderTimeline(view) {
+    const summary = (view && view.summary) || {};
+    const totals = summary.totals || {};
+    document.getElementById('tl-commits').textContent  = fmt.format(totals.commits || 0);
+    document.getElementById('tl-added').textContent    = fmt.format(totals['files-added'] || 0);
+    document.getElementById('tl-deleted').textContent  = fmt.format(totals['files-deleted'] || 0);
+    const engineCount = Object.keys(summary.engines || {}).length;
+    document.getElementById('tl-engines').textContent = String(engineCount);
+    document.getElementById('tl-engines-sub').textContent =
+      Object.keys(summary.engines || {}).join(', ') || 'distinct producers';
+
+    renderTimelineMixChips('tl-operations',  summary.operations);
+    renderTimelineMixChips('tl-engines-mix', summary.engines);
+
+    const rows = view && view.snapshots || [];
+    const empty = document.getElementById('tl-empty');
+    empty.style.display = rows.length === 0 ? '' : 'none';
+    document.getElementById('tl-rows').innerHTML = rows.map(s =>
+      '<tr>' +
+        '<td class="mono">' + fmtTimelineDate(s.committed_at) + '</td>' +
+        '<td><span class="legend-item"><span class="op-dot op-' +
+          ((s.operation === 'append' || s.operation === 'overwrite'
+            || s.operation === 'delete' || s.operation === 'replace')
+             ? s.operation : 'append') + '"></span>' +
+          (s.operation || '-') + '</span></td>' +
+        '<td class="num">' + fmt.format(parseInt(s.files_added || 0, 10)) + '</td>' +
+        '<td class="num">' + fmt.format(parseInt(s.files_deleted || 0, 10)) + '</td>' +
+        '<td class="mono">' + (s.engine || '-') + '</td>' +
+        '<td class="num">' + (s.schema_id == null ? '-' : s.schema_id) + '</td>' +
+        '<td class="num mono">' + (s.snapshot_id || '-') + '</td>' +
+      '</tr>'
+    ).join('');
+  }
+
+  async function loadTimeline() {
+    const url = '/api/v1/catalogs/' + encodeURIComponent(TARGET.catalog) +
+                '/tables/' + encodeURIComponent(TARGET.schema) +
+                '.' + encodeURIComponent(TARGET.table) + '/timeline?days=30';
+    try {
+      const headers = {'Accept': 'application/json'};
+      if (TARGET.token) headers['Authorization'] = 'Bearer ' + TARGET.token;
+      const r = await fetch(url, {headers});
+      if (!r.ok) return; // silent: same banner channel as /health
+      renderTimeline(await r.json());
+    } catch (_e) { /* next tick covers transient failures */ }
+  }
+
   // ---- fetcher with in-flight dedup + visibility gating (#69) -----------
 
   let inFlight = false;
@@ -468,10 +598,11 @@
       renderStats(view);
       renderScoreCard(view);
       renderComponents(view);
-      // Refresh sparklines on the same tick. Distinct fetch (different
-      // endpoint) but no in-flight dedup needed -- a stalled trend
-      // call doesn't block /health.
+      // Refresh sparklines + timeline on the same tick. Distinct
+      // fetches (different endpoints) -- a stalled side call does
+      // not block /health, and each handles its own errors silently.
       loadTrend();
+      loadTimeline();
     } catch (e) {
       showBanner('network error: ' + e.message, 'error');
     } finally {
