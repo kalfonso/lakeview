@@ -335,3 +335,57 @@
         (let [rows (p/read-recent-snapshots ds {:table-id table-id :days 30})]
           (is (every? #(>= (:snapshot-id %) 1001) rows)
               "200-day-old row excluded by :days 30"))))))
+
+(deftest ^:integration migrate-and-rollback-round-trip
+  ;; Issue #38 acceptance: migrations apply cleanly AND the
+  ;; `-down.sql` files roll back cleanly. Isolated to a per-run
+  ;; Postgres schema (via `currentSchema=` on the JDBC URL) so the
+  ;; rollback does not nuke tables the rest of the suite is using.
+  (if (skip?)
+    (println "[skip] migrate-rollback -- Postgres unreachable")
+    (let [schema     (str "rb_" (subs (str (UUID/randomUUID)) 0 8))
+          base-url   (or (System/getenv "LAKEVIEW_PG_URL")
+                         "jdbc:postgresql://localhost:5432/lakeview?user=lakeview&password=lakeview")
+          scoped-url (str base-url
+                          (if (.contains ^String base-url "?") "&" "?")
+                          "currentSchema=" schema)
+          parent-ds  (jdbc/get-datasource {:jdbcUrl base-url})
+          scoped-ds  (jdbc/get-datasource {:jdbcUrl scoped-url})
+          tables-in (fn []
+                      (->> (jdbc/execute!
+                            parent-ds
+                            ["SELECT tablename FROM pg_tables WHERE schemaname = ?"
+                             schema]
+                            {:builder-fn next.jdbc.result-set/as-unqualified-kebab-maps})
+                           (map :tablename)
+                           set))]
+      (jdbc/execute! parent-ds [(str "CREATE SCHEMA \"" schema "\"")])
+      (try
+        (testing "migrate! brings up the slice-1 tables"
+          (migrations/migrate! {:jdbcUrl scoped-url})
+          (let [t (tables-in)]
+            (doseq [expected ["catalogs" "namespaces" "tables"
+                              "snapshots" "table_schemas" "manifests"
+                              "scan_runs" "metrics" "findings"]]
+              (is (contains? t expected)
+                  (str "missing table after migrate!: " expected)))))
+
+        (testing "rollback! drops every migration cleanly"
+          ;; Four numbered up-migrations (001..004); roll each back.
+          ;; After all four, only the migratus tracking table should
+          ;; remain (or even that may be gone, depending on version).
+          (dotimes [_ 4] (migrations/rollback! {:jdbcUrl scoped-url}))
+          (let [t (tables-in)]
+            (doseq [gone ["catalogs" "snapshots" "scan_runs"
+                          "metrics" "findings"]]
+              (is (not (contains? t gone))
+                  (str "table still present after rollback!: " gone)))))
+
+        (testing "migrate! is re-runnable from an empty schema"
+          (migrations/migrate! {:jdbcUrl scoped-url})
+          (is (contains? (tables-in) "catalogs")
+              "fresh migrate after rollback puts everything back"))
+
+        (finally
+          (jdbc/execute! parent-ds
+                         [(str "DROP SCHEMA \"" schema "\" CASCADE")]))))))
