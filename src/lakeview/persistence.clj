@@ -259,11 +259,12 @@
                     timestamp are returned.
      :bucket        optional string in #{\"hour\" \"day\" \"week\" \"month\"}.
                     When set, observed_at is `date_trunc(<bucket>, ...)`
-                    and value_num is AVG'd within each bucket. Without
-                    it, raw points are returned. The 30-day spark-card
-                    passes \"day\" so a 60s scan cadence collapses to
-                    ~30 points per series instead of thousands of
-                    overlapping segments.
+                    and value_num is the LAST observation in each
+                    bucket (Postgres `DISTINCT ON`). LAST beats AVG
+                    here because monotonic counters (small-files,
+                    snapshots, total-bytes) read as a dip-and-climb
+                    when averaged across a partial day. Without
+                    `:bucket` raw points are returned.
 
    Returns a map of {metric-name [{:observed-at <ts> :value-num <number>}
                                   ...]} where each per-metric vector is
@@ -283,15 +284,25 @@
           ;; the `valid-trend-buckets` safelist check above.
           truncated (when bucket (str "date_trunc('" bucket "', observed_at)"))
           sql (if bucket
-                (str "SELECT metric_name,
-                             " truncated " AS observed_at,
-                             AVG(value_num) AS value_num
-                        FROM metrics
-                       WHERE table_id = ?
-                         AND observed_at >= ?
-                         AND metric_name IN (" placeholders ")
-                       GROUP BY metric_name, " truncated "
-                       ORDER BY metric_name, " truncated " ASC")
+                ;; DISTINCT ON (metric_name, bucket) keeps the first
+                ;; row per group given the ORDER BY. Sorting
+                ;; observed_at DESC inside each bucket means we keep
+                ;; the latest scan -- the value the user expects to
+                ;; see in `.spark-cur` for monotonic counters.
+                (str "SELECT bucket AS observed_at, metric_name, value_num
+                        FROM (
+                          SELECT DISTINCT ON (metric_name, " truncated ")
+                                 metric_name,
+                                 " truncated " AS bucket,
+                                 value_num,
+                                 observed_at
+                            FROM metrics
+                           WHERE table_id = ?
+                             AND observed_at >= ?
+                             AND metric_name IN (" placeholders ")
+                           ORDER BY metric_name, " truncated ", observed_at DESC
+                        ) t
+                       ORDER BY metric_name, bucket ASC")
                 (str "SELECT metric_name, observed_at, value_num
                         FROM metrics
                        WHERE table_id = ?

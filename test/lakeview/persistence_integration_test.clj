@@ -210,11 +210,12 @@
                                            :metric-names ["health.score"]
                                            :since t1}))))
 
-      (testing ":bucket \"day\" averages multiple scans within the same UTC day"
-        ;; Issue #74 follow-on: the live UI panel on a 60s scanner cadence
-        ;; was rendering thousands of overlapping segments. Daily
-        ;; bucketing collapses them to one point per day to match the
-        ;; mockup's density without losing the 30-day trend signal.
+      (testing ":bucket \"day\" keeps the LAST scan in each UTC day"
+        ;; Issue #74 follow-on: AVG was a misfit for monotonic counters
+        ;; (small-files, snapshots, total-bytes) because it pulled the
+        ;; line down to the day's mid-point and made `.spark-cur` show
+        ;; an averaged value rather than the current state. DISTINCT ON
+        ;; keeps the most recent observation per (metric, bucket).
         (let [bucketed (p/read-health-trend
                         ds {:table-id     table-id
                             :metric-names ["health.score"
@@ -224,8 +225,11 @@
           (is (= 1 (count (get bucketed "health.score")))
               "two scans on the same day collapse to one point")
           (let [pt (first (get bucketed "health.score"))]
-            (is (= 66.0 (double (:value-num pt)))
-                "value-num is the AVG across the day's scans (62 + 70) / 2"))))
+            (is (= 70.0 (double (:value-num pt)))
+                "value-num is the LAST scan in the day (t2 score=70), not AVG"))
+          (let [pt (first (get bucketed "health.metrics.small-files"))]
+            (is (= 7120.0 (double (:value-num pt)))
+                "small-files reflects the last scan's count, not AVG"))))
 
       (testing ":bucket \"day\" leaves separate days as distinct points"
         (let [t-next-day (java.time.OffsetDateTime/of 2026 4 8 12 0 0 0
@@ -244,8 +248,8 @@
                               :bucket       "day"})
                 pts (sort-by :observed-at (get bucketed "health.score"))]
             (is (= 2 (count pts)) "April 7 and April 8 stay distinct")
-            (is (= [66.0 80.0] (mapv (comp double :value-num) pts))
-                "day 1 = AVG(62,70), day 2 = 80"))))
+            (is (= [70.0 80.0] (mapv (comp double :value-num) pts))
+                "day 1 last scan = 70, day 2 only scan = 80"))))
 
       (testing ":bucket rejects values outside the safelist"
         (is (thrown-with-msg?
