@@ -69,11 +69,18 @@
    Each top-level section is optional except :db; missing sections leave
    that subsystem disabled. Returns the started system map with
      :datasource :engine :handler :server :scanners (vector)."
-  [{:keys [db engine http auth bootstrap] :as cfg}]
+  [{:keys [db engine http auth bootstrap auto-migrate?]
+    :or   {auto-migrate? true}
+    :as cfg}]
   (let [datasource    (jdbc/get-datasource
                        (or db (throw (ex-info ":db config required" {}))))
-        _             (do (log/info "Running migrations...")
-                          (migrations/migrate! db))
+        _             (if auto-migrate?
+                        (do (log/info "Running migrations...")
+                            (migrations/migrate! db))
+                        (log/info
+                         "Auto-migrate disabled (LAKEVIEW_AUTO_MIGRATE);"
+                         "expecting an out-of-band `lakeview migrate`"
+                         "to have already applied pending migrations."))
         bootstrap-out (when bootstrap
                         (log/info "Bootstrapping catalog" (:name bootstrap))
                         (bootstrap/bootstrap! datasource bootstrap))

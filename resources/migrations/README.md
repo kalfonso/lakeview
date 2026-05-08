@@ -81,10 +81,78 @@ The schema covers all three acquisition paths from DESIGN.md §6:
   `operation`, `acquisition_mode`, `scan_kind`) use `CHECK` constraints.
   Add new values via a migration that drops and recreates the check.
 
-## Reverting
+## Operator runbook
 
-`down.sql` files exist for every migration. Reverting 003 drops and
-recreates `metrics`, discarding history.
+The same uberjar that runs the LakeView server can be invoked with a
+subcommand for one-shot migration ops. None of these boot the HTTP
+server; they exit when the operation completes.
+
+```bash
+# Inspect state before applying anything.
+java -jar lakeview-uber.jar pending          # unapplied migrations
+java -jar lakeview-uber.jar state            # applied migrations
+
+# Apply pending.
+java -jar lakeview-uber.jar migrate
+
+# Roll back the most recent migration only.
+java -jar lakeview-uber.jar rollback
+
+# Roll back EVERY migration with id > 2 (newest first). Use 0 to
+# unwind the whole stack.
+java -jar lakeview-uber.jar rollback --to 2
+```
+
+All subcommands honour `LAKEVIEW_PG_URL`. They do NOT need a running
+engine, scanner, or HTTP port.
+
+### Auto-migrate on startup
+
+The server runs `migrate!` at boot by default. Set
+`LAKEVIEW_AUTO_MIGRATE=false` (or `0` / `no` / `off`) to make startup
+skip that call. Use this in production where migrations are applied
+out of band by CI ahead of the deploy:
+
+```bash
+# CI step before rolling out the new image.
+LAKEVIEW_PG_URL=... java -jar lakeview-uber.jar migrate
+
+# Then the long-lived server boot only consumes already-applied DDL.
+LAKEVIEW_AUTO_MIGRATE=false java -jar lakeview-uber.jar
+```
+
+If migrations are pending and `LAKEVIEW_AUTO_MIGRATE=false`, the
+server still starts -- the schema may be ahead of or behind the code.
+Run `pending` before deploy.
+
+### Recovery scenarios
+
+**Migration N failed mid-deploy** -- read the logs for which DDL
+threw, decide whether the partial state is recoverable. Typically
+either re-apply by hand and `INSERT` into `schema_migrations` to mark
+it complete, or `rollback --to (N-1)` to clear the partial state, fix
+the migration SQL, redeploy.
+
+**Bad release** -- the new image's migrations applied cleanly but the
+new code has a bug. Roll back the deployment to the prior image.
+Migration is forward-compatible as long as the prior image's code
+only reads columns it knew about. If the new migration ADDED a
+`NOT NULL` column the old code does not write to, run
+`rollback --to <id>` to the last id the old code understands and
+redeploy the old image. (CI should have caught this; the rollback
+path is break-glass.)
+
+**Schema drift across replicas** -- check `state` against every
+replica's PG. The migratus tracking table (`schema_migrations`)
+authoritatively records which ids ran. A replica that disagrees with
+the others has a manual fix-up needed.
+
+### Down-migrations preserve no data
+
+`down.sql` files DROP the tables they created. Reverting 003 drops
+and recreates `scan_runs` and `metrics`, discarding the time-series
+history. If you need to preserve scan history through a rollback,
+take a Postgres backup (`pg_dump`) before running `rollback`.
 
 ## Linting
 
