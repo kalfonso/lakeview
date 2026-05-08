@@ -208,4 +208,49 @@
       (testing "nil :table-id returns an empty map"
         (is (= {} (p/read-health-trend ds {:table-id nil
                                            :metric-names ["health.score"]
-                                           :since t1})))))))
+                                           :since t1}))))
+
+      (testing ":bucket \"day\" averages multiple scans within the same UTC day"
+        ;; Issue #74 follow-on: the live UI panel on a 60s scanner cadence
+        ;; was rendering thousands of overlapping segments. Daily
+        ;; bucketing collapses them to one point per day to match the
+        ;; mockup's density without losing the 30-day trend signal.
+        (let [bucketed (p/read-health-trend
+                        ds {:table-id     table-id
+                            :metric-names ["health.score"
+                                           "health.metrics.small-files"]
+                            :since        t1
+                            :bucket       "day"})]
+          (is (= 1 (count (get bucketed "health.score")))
+              "two scans on the same day collapse to one point")
+          (let [pt (first (get bucketed "health.score"))]
+            (is (= 66.0 (double (:value-num pt)))
+                "value-num is the AVG across the day's scans (62 + 70) / 2"))))
+
+      (testing ":bucket \"day\" leaves separate days as distinct points"
+        (let [t-next-day (java.time.OffsetDateTime/of 2026 4 8 12 0 0 0
+                                                       java.time.ZoneOffset/UTC)
+              run3 (p/start-scan-run! ds {:tenant-id tenant-id :table-id table-id
+                                          :catalog-id catalog-id :engine-id "trino"})
+              view-3 (-> sample-view (assoc-in [:health :score] 80))]
+          (p/write-health-metrics! ds {:table-id table-id
+                                       :scan-run-id (:id run3)
+                                       :health-view-result view-3
+                                       :observed-at t-next-day})
+          (let [bucketed (p/read-health-trend
+                          ds {:table-id     table-id
+                              :metric-names ["health.score"]
+                              :since        t1
+                              :bucket       "day"})
+                pts (sort-by :observed-at (get bucketed "health.score"))]
+            (is (= 2 (count pts)) "April 7 and April 8 stay distinct")
+            (is (= [66.0 80.0] (mapv (comp double :value-num) pts))
+                "day 1 = AVG(62,70), day 2 = 80"))))
+
+      (testing ":bucket rejects values outside the safelist"
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo #"invalid bucket"
+             (p/read-health-trend ds {:table-id table-id
+                                      :metric-names ["health.score"]
+                                      :since t1
+                                      :bucket "year; DROP TABLE metrics; --"})))))))

@@ -240,6 +240,12 @@
     {:rows-written (count rows)
      :observed-at observed-at}))
 
+(def ^:private valid-trend-buckets
+  "Safelist for the `date_trunc(field, ...)` argument. Bound here so
+   we reject obvious garbage early even though Postgres binds the
+   field as a parameter."
+  #{"hour" "day" "week" "month"})
+
 (defn read-health-trend
   "Read time-series metric points for a table over a window starting
    at `:since`. Used by the 30-day trend panel (issue #74).
@@ -251,21 +257,49 @@
                     Empty/nil seq returns an empty map.
      :since         OffsetDateTime; only points at or after this
                     timestamp are returned.
+     :bucket        optional string in #{\"hour\" \"day\" \"week\" \"month\"}.
+                    When set, observed_at is `date_trunc(<bucket>, ...)`
+                    and value_num is AVG'd within each bucket. Without
+                    it, raw points are returned. The 30-day spark-card
+                    passes \"day\" so a 60s scan cadence collapses to
+                    ~30 points per series instead of thousands of
+                    overlapping segments.
 
    Returns a map of {metric-name [{:observed-at <ts> :value-num <number>}
                                   ...]} where each per-metric vector is
    sorted ascending by observed_at."
-  [ds {:keys [table-id metric-names since]}]
+  [ds {:keys [table-id metric-names since bucket]}]
+  (when (and bucket (not (contains? valid-trend-buckets bucket)))
+    (throw (ex-info (str "invalid bucket: " (pr-str bucket))
+                    {:bucket bucket :allowed valid-trend-buckets})))
   (if (or (nil? table-id) (empty? metric-names))
     {}
     (let [placeholders (str/join "," (repeat (count metric-names) "?"))
-          sql (str "SELECT metric_name, observed_at, value_num
-                      FROM metrics
-                     WHERE table_id = ?
-                       AND observed_at >= ?
-                       AND metric_name IN (" placeholders ")
-                     ORDER BY metric_name, observed_at ASC")
-          rows (jdbc/execute! ds (into [sql table-id since] metric-names) opts)]
+          ;; Bucket interpolation: Postgres cannot recognise that two
+          ;; `date_trunc(?, ...)` placeholders bind the same field, so
+          ;; the SELECT/GROUP BY expressions disagree and the query
+          ;; fails with "column must appear in the GROUP BY clause".
+          ;; Inline the bucket text directly; injection is blocked by
+          ;; the `valid-trend-buckets` safelist check above.
+          truncated (when bucket (str "date_trunc('" bucket "', observed_at)"))
+          sql (if bucket
+                (str "SELECT metric_name,
+                             " truncated " AS observed_at,
+                             AVG(value_num) AS value_num
+                        FROM metrics
+                       WHERE table_id = ?
+                         AND observed_at >= ?
+                         AND metric_name IN (" placeholders ")
+                       GROUP BY metric_name, " truncated "
+                       ORDER BY metric_name, " truncated " ASC")
+                (str "SELECT metric_name, observed_at, value_num
+                        FROM metrics
+                       WHERE table_id = ?
+                         AND observed_at >= ?
+                         AND metric_name IN (" placeholders ")
+                       ORDER BY metric_name, observed_at ASC"))
+          params (into [sql table-id since] metric-names)
+          rows (jdbc/execute! ds params opts)]
       (->> rows
            (group-by :metric-name)
            (reduce-kv (fn [acc k vs]
