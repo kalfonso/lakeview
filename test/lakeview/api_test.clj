@@ -149,6 +149,134 @@
           (is (= [] (:items body)))
           (is (nil? (:next-cursor body))))))))
 
+(deftest ^:unit trend-endpoint-returns-four-series-from-persistence
+  ;; Issue #74: 30-day trend panel feeds off the metrics time-series.
+  ;; The handler must (a) resolve the catalog from `?catalog-id`,
+  ;; (b) call `read-health-trend` with the four mockup metric names,
+  ;; and (c) project per-metric points into `{:name :label :points}`
+  ;; entries that the SVG sparkline renderer expects.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        ;; Two distinct timestamps so each series has 2 points.
+        t1   (java.time.OffsetDateTime/of 2026 4 7 12 0 0 0
+                                           java.time.ZoneOffset/UTC)
+        t2   (java.time.OffsetDateTime/of 2026 4 7 12 5 0 0
+                                           java.time.ZoneOffset/UTC)
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM metrics"
+                       [{:metric-name "health.score"
+                         :observed-at t1 :value-num 62.0}
+                        {:metric-name "health.score"
+                         :observed-at t2 :value-num 70.0}
+                        {:metric-name "health.metrics.small-files"
+                         :observed-at t1 :value-num 8120.0}
+                        {:metric-name "health.metrics.small-files"
+                         :observed-at t2 :value-num 7120.0}
+                        {:metric-name "health.metrics.snapshot-count"
+                         :observed-at t1 :value-num 3.0}
+                        {:metric-name "health.metrics.snapshot-count"
+                         :observed-at t2 :value-num 5.0}
+                        {:metric-name "health.metrics.total-bytes"
+                         :observed-at t1 :value-num 1.0e9}
+                        {:metric-name "health.metrics.total-bytes"
+                         :observed-at t2 :value-num 1.5e9}]})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (testing "table-ref + days echoed"
+            (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                   (:table-ref body)))
+            (is (= 30 (:days body)) "default window is 30 days"))
+          (testing "four series in the documented order"
+            (is (= ["health.score"
+                    "health.metrics.small-files"
+                    "health.metrics.snapshot-count"
+                    "health.metrics.total-bytes"]
+                   (mapv :name (:series body)))))
+          (testing "human label per series"
+            (is (= ["Health score" "Small files" "Snapshots" "Total bytes"]
+                   (mapv :label (:series body)))))
+          (testing "points are {t v} pairs in chronological order"
+            (let [score (first (:series body))]
+              (is (= 2 (count (:points score))))
+              (is (every? #(contains? % :t) (:points score)))
+              (is (every? #(contains? % :v) (:points score)))
+              (is (= [62 70] (mapv (comp long :v) (:points score)))))))))))
+
+(deftest ^:unit trend-endpoint-respects-days-query-param
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM metrics"       []})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (testing "?days=7 narrows the window"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                      :query-string "days=7"})
+                body (ljson/read (:body r))]
+            (is (= 7 (:days body)))))
+        (testing "?days=400 clamps to 365 (matches /timeline contract)"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                      :query-string "days=400"})
+                body (ljson/read (:body r))]
+            (is (= 365 (:days body)))))
+        (testing "?days=0 falls back to default"
+          (let [r (h {:request-method :get
+                      :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                      :query-string "days=0"})
+                body (ljson/read (:body r))]
+            (is (= 30 (:days body)))))))))
+
+(deftest ^:unit trend-endpoint-picks-bucket-from-window
+  ;; Issue #74 follow-on: the spark-card visual fell apart with raw
+  ;; per-tick points. The bucket the server hands back must scale with
+  ;; the window so the rendered density stays in the 24-100 point band.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM metrics"       []})
+        h    (api/handler {:datasource stub :auth {}})
+        bucket-for (fn [days-q]
+                     (-> (h {:request-method :get
+                             :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                             :query-string (str "days=" days-q)})
+                         :body
+                         ljson/read
+                         :bucket))]
+    (with-stub stub
+      (fn []
+        (testing "<= 2 days uses hour buckets (~24-48 points)"
+          (is (= "hour" (bucket-for 1)))
+          (is (= "hour" (bucket-for 2))))
+        (testing "3-90 days uses day buckets (~3-90 points)"
+          (is (= "day" (bucket-for 3)))
+          (is (= "day" (bucket-for 30)))
+          (is (= "day" (bucket-for 90))))
+        (testing "> 90 days uses week buckets (~13-52 points)"
+          (is (= "week" (bucket-for 91)))
+          (is (= "week" (bucket-for 365))))))))
+
+(deftest ^:unit trend-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/trend"})]
+          (is (= 404 (:status r)))
+          (is (= "application/problem+json"
+                 (get-in r [:headers "Content-Type"]))))))))
+
 (deftest ^:unit serves-static-index
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
         r (h {:request-method :get :uri "/"})]
@@ -182,11 +310,43 @@
             (str "missing mockup class: " css-class))))
     (testing "links the shared mockup stylesheet"
       (is (.contains body "/assets/styles.css")
-          "index.html must link the mockup-derived stylesheet"))))
+          "index.html must link the mockup-derived stylesheet"))
+
+    (testing "30-day trend panel from the mockup (issue #74)"
+      ;; The spark-card mounts its rows into #spark-rows; the JS path
+      ;; must reference /trend so the wiring is observable in the
+      ;; static body.
+      (doseq [marker ["class=\"spark-card\""
+                      "id=\"spark-rows\""
+                      "30-day trends"
+                      "/trend"]]
+        (is (.contains body marker)
+            (str "missing trend marker: " marker))))
+
+    (testing "sparkline path uses non-scaling stroke (issue #74 follow-on)"
+      ;; preserveAspectRatio=\"none\" stretches the X axis with the
+      ;; container width and visually thickens the stroke. Pin the
+      ;; stroke to device pixels via vector-effect so it stays at
+      ;; 1.5px no matter how wide the spark-svg renders.
+      (is (.contains body "vector-effect=\"non-scaling-stroke\"")
+          "spark-svg path must carry vector-effect=non-scaling-stroke"))))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
-        r (h {:request-method :get :uri "/assets/styles.css"})]
+        r (h {:request-method :get :uri "/assets/styles.css"})
+        css ^String (slurp (:body r))]
     (is (= 200 (:status r)) "stylesheet must resolve under /assets/")
-    (is (.contains ^String (slurp (:body r)) ".health-grid")
-        "served stylesheet must include the mockup classes")))
+    (is (.contains css ".health-grid")
+        "served stylesheet must include the mockup classes")
+    (testing "spark-card classes are served (issue #74)"
+      ;; Without the .spark-* rules the sparkline rows stack vertically
+      ;; and the card has no rounded chrome -- exactly the regression
+      ;; the user reported. Pin the rules so a future trim of the
+      ;; stylesheet trips CI.
+      (doseq [klass [".spark-card"
+                     ".spark-row"
+                     ".spark-label"
+                     ".spark-svg"
+                     ".spark-cur"]]
+        (is (.contains css klass)
+            (str "missing spark rule: " klass))))))

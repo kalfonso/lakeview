@@ -240,6 +240,84 @@
     {:rows-written (count rows)
      :observed-at observed-at}))
 
+(def ^:private valid-trend-buckets
+  "Safelist for the `date_trunc(field, ...)` argument. Bound here so
+   we reject obvious garbage early even though Postgres binds the
+   field as a parameter."
+  #{"hour" "day" "week" "month"})
+
+(defn read-health-trend
+  "Read time-series metric points for a table over a window starting
+   at `:since`. Used by the 30-day trend panel (issue #74).
+
+   Args:
+     :table-id      BIGINT, the row in `tables`.
+     :metric-names  seq of string metric names to fetch (e.g.
+                    [\"health.score\" \"health.metrics.small-files\"]).
+                    Empty/nil seq returns an empty map.
+     :since         OffsetDateTime; only points at or after this
+                    timestamp are returned.
+     :bucket        optional string in #{\"hour\" \"day\" \"week\" \"month\"}.
+                    When set, observed_at is `date_trunc(<bucket>, ...)`
+                    and value_num is the LAST observation in each
+                    bucket (Postgres `DISTINCT ON`). LAST beats AVG
+                    here because monotonic counters (small-files,
+                    snapshots, total-bytes) read as a dip-and-climb
+                    when averaged across a partial day. Without
+                    `:bucket` raw points are returned.
+
+   Returns a map of {metric-name [{:observed-at <ts> :value-num <number>}
+                                  ...]} where each per-metric vector is
+   sorted ascending by observed_at."
+  [ds {:keys [table-id metric-names since bucket]}]
+  (when (and bucket (not (contains? valid-trend-buckets bucket)))
+    (throw (ex-info (str "invalid bucket: " (pr-str bucket))
+                    {:bucket bucket :allowed valid-trend-buckets})))
+  (if (or (nil? table-id) (empty? metric-names))
+    {}
+    (let [placeholders (str/join "," (repeat (count metric-names) "?"))
+          ;; Bucket interpolation: Postgres cannot recognise that two
+          ;; `date_trunc(?, ...)` placeholders bind the same field, so
+          ;; the SELECT/GROUP BY expressions disagree and the query
+          ;; fails with "column must appear in the GROUP BY clause".
+          ;; Inline the bucket text directly; injection is blocked by
+          ;; the `valid-trend-buckets` safelist check above.
+          truncated (when bucket (str "date_trunc('" bucket "', observed_at)"))
+          sql (if bucket
+                ;; DISTINCT ON (metric_name, bucket) keeps the first
+                ;; row per group given the ORDER BY. Sorting
+                ;; observed_at DESC inside each bucket means we keep
+                ;; the latest scan -- the value the user expects to
+                ;; see in `.spark-cur` for monotonic counters.
+                (str "SELECT bucket AS observed_at, metric_name, value_num
+                        FROM (
+                          SELECT DISTINCT ON (metric_name, " truncated ")
+                                 metric_name,
+                                 " truncated " AS bucket,
+                                 value_num,
+                                 observed_at
+                            FROM metrics
+                           WHERE table_id = ?
+                             AND observed_at >= ?
+                             AND metric_name IN (" placeholders ")
+                           ORDER BY metric_name, " truncated ", observed_at DESC
+                        ) t
+                       ORDER BY metric_name, bucket ASC")
+                (str "SELECT metric_name, observed_at, value_num
+                        FROM metrics
+                       WHERE table_id = ?
+                         AND observed_at >= ?
+                         AND metric_name IN (" placeholders ")
+                       ORDER BY metric_name, observed_at ASC"))
+          params (into [sql table-id since] metric-names)
+          rows (jdbc/execute! ds params opts)]
+      (->> rows
+           (group-by :metric-name)
+           (reduce-kv (fn [acc k vs]
+                        (assoc acc k (mapv #(select-keys % [:observed-at :value-num])
+                                           vs)))
+                      {})))))
+
 (defn read-latest-health
   "Reconstruct the latest `health-view`-shaped map for a table, by
    pivoting the `metrics` rows back from the time-series store.

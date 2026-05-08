@@ -132,3 +132,129 @@
                                         :table "customers"}})]
           (is (some? via-find) "read-latest-health must find the row without :table-id")
           (is (= 62 (get-in via-find [:health :score]))))))))
+
+(deftest ^:integration read-health-trend-returns-time-series
+  ;; Issue #74 -- 30-day trend panel needs N points per metric for the
+  ;; spark-card. Isolated from `round-trip-health-view` so its writes
+  ;; do not pollute the latest-health assertions there.
+  (if (skip?)
+    (println "[skip] persistence-trend -- Postgres unreachable")
+    (let [ds         (ds)
+          tenant-id  (UUID/randomUUID)
+          tag        (str "trend-" (subs (str (UUID/randomUUID)) 0 8))
+          _          (migrations/migrate! {:jdbcUrl pg-url})
+          catalog-id (p/upsert-catalog! ds {:tenant-id tenant-id
+                                            :name (str "cat-" tag)
+                                            :type "rest"
+                                            :config {}})
+          ns-id      (p/upsert-namespace! ds {:catalog-id catalog-id
+                                              :parts ["demo"]})
+          table-ref  (str "iceberg." tag ".customers")
+          table-id   (p/upsert-table! ds {:catalog-id   catalog-id
+                                          :namespace-id ns-id
+                                          :name         "customers"
+                                          :table-ref    table-ref
+                                          :format-version 2})
+          t1         (java.time.OffsetDateTime/of 2026 4 7 12 0 0 0
+                                                   java.time.ZoneOffset/UTC)
+          t2         (java.time.OffsetDateTime/of 2026 4 7 12 5 0 0
+                                                   java.time.ZoneOffset/UTC)
+          run1       (p/start-scan-run! ds {:tenant-id tenant-id :table-id table-id
+                                            :catalog-id catalog-id :engine-id "trino"})
+          run2       (p/start-scan-run! ds {:tenant-id tenant-id :table-id table-id
+                                            :catalog-id catalog-id :engine-id "trino"})
+          view-1     sample-view
+          view-2     (-> sample-view
+                         (assoc-in [:health :score] 70)
+                         (update-in [:metrics :small-files] - 1000))]
+      (p/write-health-metrics! ds {:table-id table-id
+                                   :scan-run-id (:id run1)
+                                   :health-view-result view-1
+                                   :observed-at t1})
+      (p/write-health-metrics! ds {:table-id table-id
+                                   :scan-run-id (:id run2)
+                                   :health-view-result view-2
+                                   :observed-at t2})
+
+      (testing "trend has one entry per requested metric"
+        (let [trend (p/read-health-trend
+                     ds {:table-id     table-id
+                         :metric-names ["health.score"
+                                        "health.metrics.small-files"]
+                         :since        t1})]
+          (is (= #{"health.score" "health.metrics.small-files"}
+                 (set (keys trend))))
+          (let [score-pts (sort-by :observed-at (get trend "health.score"))]
+            (is (= [62 70] (mapv (comp long :value-num) score-pts))
+                "chronological values: t1 score=62, t2 score=70"))
+          (let [sf-pts (sort-by :observed-at
+                                (get trend "health.metrics.small-files"))]
+            (is (= [8120 7120] (mapv (comp long :value-num) sf-pts))
+                "small-files count drops between t1 and t2"))))
+
+      (testing "since filter excludes points before the window"
+        (let [later-only (p/read-health-trend
+                          ds {:table-id     table-id
+                              :metric-names ["health.score"]
+                              :since        t2})]
+          (is (= 1 (count (get later-only "health.score")))
+              ":since includes t2 but excludes earlier t1")))
+
+      (testing "empty metric-names returns an empty map without querying"
+        (is (= {} (p/read-health-trend ds {:table-id table-id
+                                           :metric-names []
+                                           :since t1}))))
+
+      (testing "nil :table-id returns an empty map"
+        (is (= {} (p/read-health-trend ds {:table-id nil
+                                           :metric-names ["health.score"]
+                                           :since t1}))))
+
+      (testing ":bucket \"day\" keeps the LAST scan in each UTC day"
+        ;; Issue #74 follow-on: AVG was a misfit for monotonic counters
+        ;; (small-files, snapshots, total-bytes) because it pulled the
+        ;; line down to the day's mid-point and made `.spark-cur` show
+        ;; an averaged value rather than the current state. DISTINCT ON
+        ;; keeps the most recent observation per (metric, bucket).
+        (let [bucketed (p/read-health-trend
+                        ds {:table-id     table-id
+                            :metric-names ["health.score"
+                                           "health.metrics.small-files"]
+                            :since        t1
+                            :bucket       "day"})]
+          (is (= 1 (count (get bucketed "health.score")))
+              "two scans on the same day collapse to one point")
+          (let [pt (first (get bucketed "health.score"))]
+            (is (= 70.0 (double (:value-num pt)))
+                "value-num is the LAST scan in the day (t2 score=70), not AVG"))
+          (let [pt (first (get bucketed "health.metrics.small-files"))]
+            (is (= 7120.0 (double (:value-num pt)))
+                "small-files reflects the last scan's count, not AVG"))))
+
+      (testing ":bucket \"day\" leaves separate days as distinct points"
+        (let [t-next-day (java.time.OffsetDateTime/of 2026 4 8 12 0 0 0
+                                                       java.time.ZoneOffset/UTC)
+              run3 (p/start-scan-run! ds {:tenant-id tenant-id :table-id table-id
+                                          :catalog-id catalog-id :engine-id "trino"})
+              view-3 (-> sample-view (assoc-in [:health :score] 80))]
+          (p/write-health-metrics! ds {:table-id table-id
+                                       :scan-run-id (:id run3)
+                                       :health-view-result view-3
+                                       :observed-at t-next-day})
+          (let [bucketed (p/read-health-trend
+                          ds {:table-id     table-id
+                              :metric-names ["health.score"]
+                              :since        t1
+                              :bucket       "day"})
+                pts (sort-by :observed-at (get bucketed "health.score"))]
+            (is (= 2 (count pts)) "April 7 and April 8 stay distinct")
+            (is (= [70.0 80.0] (mapv (comp double :value-num) pts))
+                "day 1 last scan = 70, day 2 only scan = 80"))))
+
+      (testing ":bucket rejects values outside the safelist"
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo #"invalid bucket"
+             (p/read-health-trend ds {:table-id table-id
+                                      :metric-names ["health.score"]
+                                      :since t1
+                                      :bucket "year; DROP TABLE metrics; --"})))))))

@@ -147,6 +147,106 @@
                                    (->table-ref tref) ".")
                       :instance (:uri req)})))))))
 
+(def ^:private trend-series
+  "Mockup-pinned series for the 30-day trend panel (issue #74).
+   Order matters -- the spark-card renders rows in this order."
+  [{:name "health.score"                   :label "Health score"}
+   {:name "health.metrics.small-files"     :label "Small files"}
+   {:name "health.metrics.snapshot-count"  :label "Snapshots"}
+   {:name "health.metrics.total-bytes"     :label "Total bytes"}])
+
+(def ^:private default-trend-days 30)
+(def ^:private max-trend-days     365)
+
+(defn- parse-days
+  "Resolve `?days=N`. Defaults to 30. 0/invalid -> default. Values
+   above 365 clamp down to match the /timeline contract in API.md."
+  [v]
+  (let [n (try (Integer/parseInt (or v "")) (catch Exception _ nil))]
+    (cond
+      (or (nil? n) (<= n 0)) default-trend-days
+      (> n max-trend-days)   max-trend-days
+      :else                  n)))
+
+(defn- ->iso [v]
+  ;; next.jdbc returns Postgres TIMESTAMPTZ as java.sql.Timestamp under
+  ;; the default builder, whose `toString` is "yyyy-MM-dd HH:mm:ss.SSSSSS"
+  ;; (no T separator, no zone). Coerce to ISO-8601 in Z form so the
+  ;; sparkline JSON is unambiguous and easy to parse client-side.
+  (when v
+    (cond
+      (instance? java.time.OffsetDateTime v)
+      (.toString (.withOffsetSameInstant ^java.time.OffsetDateTime v
+                                         java.time.ZoneOffset/UTC))
+
+      (instance? java.sql.Timestamp v)
+      (.toString (.atOffset (.toInstant ^java.sql.Timestamp v)
+                            java.time.ZoneOffset/UTC))
+
+      :else (str v))))
+
+(defn- query-param
+  "Pull a single value from the raw `:query-string` -- avoids pulling
+   in `parameters-middleware` for one parameter."
+  [req k]
+  (when-let [qs (:query-string req)]
+    (some (fn [pair]
+            (let [[pk pv] (.split ^String pair "=" 2)]
+              (when (= pk k) (or pv ""))))
+          (.split ^String qs "&"))))
+
+(defn- bucket-for-days
+  "Pick a `date_trunc` bucket that yields roughly 24-100 points for
+   the requested window. Hardcoded thresholds are deliberate: the
+   spark-card visual breaks down outside that range (too few = jagged,
+   too many = the issue this fix addresses)."
+  [days]
+  (cond
+    (<= days 2)  "hour"
+    (<= days 90) "day"
+    :else        "week"))
+
+(defn- trend-handler [{::keys [datasource]}]
+  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+    (let [cat            (find-catalog datasource catalog-id)
+          [schema table] (split-schema-table table-ident)
+          n-days         (parse-days (query-param req "days"))
+          bucket         (bucket-for-days n-days)]
+      (cond
+        (or (nil? schema) (nil? table))
+        (problem {:status 400 :title "Invalid table identifier"
+                  :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                  :instance (:uri req)})
+
+        (nil? cat)
+        (problem {:status 404 :title "Catalog not found"
+                  :detail (str "Catalog '" catalog-id "' is not registered.")
+                  :instance (:uri req)})
+
+        :else
+        (let [tref     {:catalog (:name cat) :schema schema :table table}
+              table-id (p/find-table-id datasource (->table-ref tref))
+              since    (-> (java.time.OffsetDateTime/now java.time.ZoneOffset/UTC)
+                           (.minusDays n-days))
+              series-by-name (p/read-health-trend
+                              datasource
+                              {:table-id     table-id
+                               :metric-names (mapv :name trend-series)
+                               :since        since
+                               :bucket       bucket})
+              series   (mapv (fn [{:keys [name label]}]
+                               {:name   name
+                                :label  label
+                                :points (mapv (fn [{:keys [observed-at value-num]}]
+                                                {:t (->iso observed-at)
+                                                 :v value-num})
+                                              (get series-by-name name []))})
+                             trend-series)]
+          (json-response {:table-ref tref
+                          :days      n-days
+                          :bucket    bucket
+                          :series    series}))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -179,7 +279,9 @@
      ;; `{schema}.{table}` joined by a dot, so we capture the whole
      ;; segment as `:table-ident` and split it inside the handler.
      ["/catalogs/:catalog-id/tables/:table-ident/health"
-      {:get (health-handler {::datasource datasource})}]]]
+      {:get (health-handler {::datasource datasource})}]
+     ["/catalogs/:catalog-id/tables/:table-ident/trend"
+      {:get (trend-handler {::datasource datasource})}]]]
    {}))
 
 (defn handler
