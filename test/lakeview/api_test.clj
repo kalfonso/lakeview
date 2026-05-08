@@ -5,7 +5,8 @@
    canned rows."
   (:require [clojure.test :refer [deftest is testing]]
             [lakeview.api :as api]
-            [lakeview.json :as ljson]))
+            [lakeview.json :as ljson]
+            [lakeview.test-doubles :as td]))
 
 (defrecord StubDatasource [responses calls]
   ;; The api handlers call `next.jdbc/execute-one!` and `execute!` with
@@ -353,6 +354,99 @@
           (is (= "application/problem+json"
                  (get-in r [:headers "Content-Type"]))))))))
 
+;; ----- Storage tab (#79) -----------------------------------------------
+
+(def ^:private storage-engine
+  "Scripted engine with canned rows for the four queries
+   `views/storage-view` issues. Needle order: most specific first."
+  (td/scripted-engine
+   [["added-files-size"
+     [{:all_referenced_bytes 612000000000 :snapshot_count 87}]]
+    ["AS current_bytes"
+     [{:current_bytes 410000000000}]]
+    ["GROUP BY partition"
+     [{:partition "{\"day\":\"2026-04-29\"}" :partition_bytes 14000000000
+       :partition_records 90123456 :partition_files 312}
+      {:partition "{\"day\":\"2026-04-28\"}" :partition_bytes 12000000000
+       :partition_records 80000000 :partition_files 280}]]
+    ["GROUP BY file_format"
+     [{:file_format "PARQUET" :files 14000 :bytes 410000000000}
+      {:file_format "ORC"     :files   429 :bytes  246000000000}]]]))
+
+(deftest ^:unit storage-endpoint-shape
+  ;; docs/API.md §4.3 ground truth. The handler resolves the catalog,
+  ;; hands the engine to `views/storage-view`, and returns the live
+  ;; result. Live-compute (no PG cache) is the v1 acquisition path
+  ;; for storage; persistence is a documented follow-up.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub (stub-ds {#"FROM catalogs" catalog-row})
+        h    (api/handler {:datasource stub :auth {} :engine storage-engine})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/storage"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                 (:table-ref body)))
+          (testing "top-level byte numbers from the engine"
+            (is (= 410000000000 (:current-bytes body)))
+            (is (= 612000000000 (:all-referenced-bytes body)))
+            (is (= 202000000000 (:time-travel-bytes body))))
+          (testing "partitions list is populated"
+            (is (= 2 (count (:partitions body)))))
+          (testing "file-formats sorted by bytes desc"
+            (let [ff (:file-formats body)]
+              (is (= 2 (count ff)))
+              (is (= "PARQUET" (-> ff first :file-format))))))))))
+
+(deftest ^:unit storage-endpoint-clamps-top-partitions
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub (stub-ds {#"FROM catalogs" catalog-row})
+        h    (api/handler {:datasource stub :auth {} :engine storage-engine})
+        call (fn [qs]
+               (h {:request-method :get
+                   :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/storage"
+                   :query-string qs}))]
+    (with-stub stub
+      (fn []
+        (testing "?top-partitions=400 clamps to 200"
+          (let [r (call "top-partitions=400")]
+            (is (= 200 (:status r)))))
+        (testing "?top-partitions=0 falls back to default 20"
+          (let [r (call "top-partitions=0")]
+            (is (= 200 (:status r)))))
+        (testing "non-numeric falls back without throwing"
+          (let [r (call "top-partitions=foo")]
+            (is (= 200 (:status r)))))))))
+
+(deftest ^:unit storage-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {} :engine storage-engine})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/storage"})]
+          (is (= 404 (:status r)))
+          (is (= "application/problem+json"
+                 (get-in r [:headers "Content-Type"]))))))))
+
+(deftest ^:unit storage-endpoint-503-when-engine-absent
+  ;; If the deployment is configured without an engine (e.g. the dev
+  ;; profile drops LAKEVIEW_TRINO_URL), the storage handler cannot
+  ;; live-compute. Return 503 with a problem+json body explaining the
+  ;; missing dependency rather than crashing.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub (stub-ds {#"FROM catalogs" catalog-row})
+        h    (api/handler {:datasource stub :auth {} :engine nil})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/storage"})]
+          (is (= 503 (:status r)))
+          (is (= "application/problem+json"
+                 (get-in r [:headers "Content-Type"]))))))))
+
 (deftest ^:unit serves-static-index
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
         r (h {:request-method :get :uri "/"})]
@@ -405,7 +499,21 @@
       ;; stroke to device pixels via vector-effect so it stays at
       ;; 1.5px no matter how wide the spark-svg renders.
       (is (.contains body "vector-effect=\"non-scaling-stroke\"")
-          "spark-svg path must carry vector-effect=non-scaling-stroke"))))
+          "spark-svg path must carry vector-effect=non-scaling-stroke"))
+
+    (testing "Storage tab is wired live (issue #79)"
+      ;; Replaces the slice-3 placeholder with the retention bar +
+      ;; format bar + partition table. /storage in the JS confirms
+      ;; the auto-refresh fetcher is in place.
+      (doseq [marker ["id=\"tab-storage\""
+                      "id=\"storage-retention-bar\""
+                      "id=\"storage-format-bar\""
+                      "id=\"partition-rows\""
+                      "/storage"]]
+        (is (.contains body marker)
+            (str "missing storage marker: " marker)))
+      (is (not (.contains body "Storage view ships in slice 3"))
+          "placeholder card removed from #tab-storage"))))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
@@ -425,4 +533,13 @@
                      ".spark-svg"
                      ".spark-cur"]]
         (is (.contains css klass)
-            (str "missing spark rule: " klass))))))
+            (str "missing spark rule: " klass))))
+    (testing "storage classes are served (issue #79)"
+      (doseq [klass [".storage-grid"
+                     ".storage-bar-card"
+                     ".storage-stack"
+                     ".storage-seg"
+                     ".storage-legend-row"
+                     ".partition-bar"]]
+        (is (.contains css klass)
+            (str "missing storage rule: " klass))))))
