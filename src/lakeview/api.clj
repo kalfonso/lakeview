@@ -195,11 +195,23 @@
               (when (= pk k) (or pv ""))))
           (.split ^String qs "&"))))
 
+(defn- bucket-for-days
+  "Pick a `date_trunc` bucket that yields roughly 24-100 points for
+   the requested window. Hardcoded thresholds are deliberate: the
+   spark-card visual breaks down outside that range (too few = jagged,
+   too many = the issue this fix addresses)."
+  [days]
+  (cond
+    (<= days 2)  "hour"
+    (<= days 90) "day"
+    :else        "week"))
+
 (defn- trend-handler [{::keys [datasource]}]
   (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
     (let [cat            (find-catalog datasource catalog-id)
           [schema table] (split-schema-table table-ident)
-          n-days         (parse-days (query-param req "days"))]
+          n-days         (parse-days (query-param req "days"))
+          bucket         (bucket-for-days n-days)]
       (cond
         (or (nil? schema) (nil? table))
         (problem {:status 400 :title "Invalid table identifier"
@@ -220,7 +232,8 @@
                               datasource
                               {:table-id     table-id
                                :metric-names (mapv :name trend-series)
-                               :since        since})
+                               :since        since
+                               :bucket       bucket})
               series   (mapv (fn [{:keys [name label]}]
                                {:name   name
                                 :label  label
@@ -231,6 +244,7 @@
                              trend-series)]
           (json-response {:table-ref tref
                           :days      n-days
+                          :bucket    bucket
                           :series    series}))))))
 
 (defn- healthz-handler [_deps]

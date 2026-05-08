@@ -236,6 +236,36 @@
                 body (ljson/read (:body r))]
             (is (= 30 (:days body)))))))))
 
+(deftest ^:unit trend-endpoint-picks-bucket-from-window
+  ;; Issue #74 follow-on: the spark-card visual fell apart with raw
+  ;; per-tick points. The bucket the server hands back must scale with
+  ;; the window so the rendered density stays in the 24-100 point band.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        stub (stub-ds {#"FROM catalogs"      catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM metrics"       []})
+        h    (api/handler {:datasource stub :auth {}})
+        bucket-for (fn [days-q]
+                     (-> (h {:request-method :get
+                             :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"
+                             :query-string (str "days=" days-q)})
+                         :body
+                         ljson/read
+                         :bucket))]
+    (with-stub stub
+      (fn []
+        (testing "<= 2 days uses hour buckets (~24-48 points)"
+          (is (= "hour" (bucket-for 1)))
+          (is (= "hour" (bucket-for 2))))
+        (testing "3-90 days uses day buckets (~3-90 points)"
+          (is (= "day" (bucket-for 3)))
+          (is (= "day" (bucket-for 30)))
+          (is (= "day" (bucket-for 90))))
+        (testing "> 90 days uses week buckets (~13-52 points)"
+          (is (= "week" (bucket-for 91)))
+          (is (= "week" (bucket-for 365))))))))
+
 (deftest ^:unit trend-endpoint-404-when-catalog-missing
   (let [stub (stub-ds {#"FROM catalogs" nil})
         h    (api/handler {:datasource stub :auth {}})]
