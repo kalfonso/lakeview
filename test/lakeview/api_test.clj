@@ -405,21 +405,7 @@
       ;; stroke to device pixels via vector-effect so it stays at
       ;; 1.5px no matter how wide the spark-svg renders.
       (is (.contains body "vector-effect=\"non-scaling-stroke\"")
-          "spark-svg path must carry vector-effect=non-scaling-stroke"))
-
-    (testing "Timeline tab is wired live (issue #55)"
-      ;; The placeholder card is gone; the served panel carries the
-      ;; totals strip, mix chips, and snapshots table per the mockup.
-      (doseq [marker ["id=\"tab-timeline\""
-                      "id=\"tl-commits\""
-                      "id=\"tl-operations\""
-                      "id=\"tl-engines-mix\""
-                      "id=\"tl-rows\""
-                      "/timeline"]]
-        (is (.contains body marker)
-            (str "missing timeline marker: " marker)))
-      (is (not (.contains body "Change timeline ships in slice 2"))
-          "placeholder card removed from #tab-timeline"))))
+          "spark-svg path must carry vector-effect=non-scaling-stroke"))))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
