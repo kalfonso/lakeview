@@ -378,7 +378,13 @@
     if (!points || points.length === 0) return '';
     const w = 320, h = 30, p = 2;
     const values = points.map(pt => Number(pt.v));
-    const min = Math.min(...values);
+    // Anchor the Y-axis at 0 (issue #74 follow-on). With per-series
+    // min the bottom of the SVG mapped to whatever the lowest value
+    // happened to be -- a partial-day reading of 3 next to a 6 read
+    // as "down to zero". Forcing min<=0 means the line position is
+    // proportional to the actual value, so a non-zero count never
+    // bottoms out the row.
+    const min = Math.min(0, ...values);
     const max = Math.max(...values);
     const rng = max - min || 1;
     const step = points.length === 1 ? 0 : (w - p * 2) / (points.length - 1);
