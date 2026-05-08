@@ -23,6 +23,16 @@
     (is (= 18 (:files-added t)))
     (is (= 11 (:files-deleted t)))))
 
+(deftest churn-totals-coerces-string-deltas-from-trino
+  ;; Trino's `element_at(summary, 'added-data-files')` returns the
+  ;; count as varchar; the analytics layer must coerce or the reduce
+  ;; in churn-totals throws ClassCastException at runtime.
+  (let [t (tl/churn-totals [{:operation "append"   :files_added "10" :files_deleted "0"}
+                            {:operation "overwrite" :files_added "5"  :files_deleted "3"}])]
+    (is (= 2  (:commits t)))
+    (is (= 15 (:files-added t)))
+    (is (= 3  (:files-deleted t)))))
+
 (deftest churn-totals-handles-nil-deltas
   (let [t (tl/churn-totals [{:operation "append"}])]
     (is (= 1 (:commits t)))

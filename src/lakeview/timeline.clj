@@ -31,7 +31,16 @@
     :else
     (try (.toInstant x) (catch Exception _ nil))))
 
-(defn- num0 [x] (or x 0))
+(defn- num0
+  "Coerce `x` to a number, defaulting to 0. Trino's `element_at(summary,
+   'added-data-files')` returns a varchar even for numeric counts, so
+   strings reach this function in production."
+  [x]
+  (cond
+    (nil? x)    0
+    (number? x) x
+    (string? x) (try (Long/parseLong ^String x) (catch Exception _ 0))
+    :else       0))
 
 (defn- day-key
   [row]
