@@ -89,8 +89,8 @@
 (deftest storage-view-derives-bloat-multiplier
   ;; Needle order matters: the partition-cost SQL also references
   ;; `events$files`; "added-files-size" (the new all-referenced fallback
-  ;; via $snapshots.summary) and "GROUP BY partition" are the unique
-  ;; substrings per query, so list those first.
+  ;; via $snapshots.summary), "GROUP BY partition", and
+  ;; "GROUP BY file_format" are the unique substrings per query.
   (let [eng    (td/scripted-engine
                 [["added-files-size"
                   [{:all_referenced_bytes 300 :snapshot_count 4}]]
@@ -98,13 +98,21 @@
                   [{:current_bytes 100}]]
                  ["GROUP BY partition"
                   [{:partition "d=2026-04-30" :partition_bytes 60
-                    :partition_records 10 :partition_files 3}]]])
+                    :partition_records 10 :partition_files 3}]]
+                 ["GROUP BY file_format"
+                  [{:file_format "PARQUET" :files 12 :bytes 80}
+                   {:file_format "ORC"     :files  3 :bytes 20}]]])
         result (views/storage-view eng tref 50)]
     (is (= 100 (:current-bytes result)))
     (is (= 300 (:all-referenced-bytes result)))
     (is (= 200 (:time-travel-bytes result)))
     (is (= 3.0 (:bloat-multiplier result)))
-    (is (= 1 (count (:partitions result))))))
+    (is (= 1 (count (:partitions result))))
+    (testing "file-format breakdown is preserved newest-bytes-first (issue #79)"
+      (is (= [{:file-format "PARQUET" :files 12 :bytes 80}
+              {:file-format "ORC"     :files  3 :bytes 20}]
+             (:file-formats result))
+          "engine row order is preserved; SQL already ORDERs BY bytes DESC"))))
 
 (deftest storage-view-handles-empty-table
   (let [eng    (td/scripted-engine [])

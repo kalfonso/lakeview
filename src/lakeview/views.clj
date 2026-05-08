@@ -90,22 +90,38 @@
   "PRD view 3: storage size inventory.
 
    Returns current vs all-referenced bytes (time-travel retention bytes),
-   top-N partitions by bytes, and a derived bloat multiplier. Bytes only;
-   dollar-cost attribution is deferred to v2+."
+   top-N partitions by bytes, file-format breakdown for the current
+   snapshot, and a derived bloat multiplier. Bytes only; dollar-cost
+   attribution and codec breakdown stay deferred to v2+."
   [eng table-ref top-partitions]
   (let [current   (one-row eng (trino/current-storage-bytes-sql table-ref))
         referenced (one-row eng (trino/all-referenced-bytes-sql table-ref))
         cur-bytes (num0 (:current_bytes current))
-        all-bytes (num0 (:all_referenced_bytes referenced))]
+        all-bytes (num0 (:all_referenced_bytes referenced))
+        formats   (engine/execute-sql eng (trino/file-format-sql table-ref))]
     {:table-ref            table-ref
      :current-bytes        cur-bytes
      :all-referenced-bytes all-bytes
      :time-travel-bytes    (max 0 (- all-bytes cur-bytes))
      :bloat-multiplier     (if (zero? cur-bytes) 1.0 (/ all-bytes (double cur-bytes)))
      :snapshot-count       (num0 (:snapshot_count referenced))
-     :partitions           (engine/execute-sql
-                            eng
-                            (trino/partition-cost-sql table-ref top-partitions))}))
+     :partitions           (mapv
+                            (fn [r]
+                              ;; Trino returns the `partition` column
+                              ;; as a `io.trino.jdbc.Row` tuple that
+                              ;; Jackson cannot serialize. Coerce to
+                              ;; a string -- the UI renders it as a
+                              ;; mono label regardless of the internal
+                              ;; tuple shape.
+                              (update r :partition str))
+                            (engine/execute-sql
+                             eng
+                             (trino/partition-cost-sql table-ref top-partitions)))
+     :file-formats         (mapv (fn [r]
+                                   {:file-format (:file_format r)
+                                    :files       (num0 (:files r))
+                                    :bytes       (num0 (:bytes r))})
+                                 formats)}))
 
 (defn debt-view
   "PRD view 4: maintenance-debt prioritization.

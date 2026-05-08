@@ -399,9 +399,18 @@ max 200.
   "partitions": [
     {"partition": "{\"day\": \"2026-04-29\"}", "partition_bytes": 14000000000,
      "partition_records": 90123456, "partition_files": 312}
+  ],
+  "file-formats": [
+    {"file-format": "PARQUET", "files": 14000, "bytes": 410000000000},
+    {"file-format": "ORC",     "files":   429, "bytes":  246000000000}
   ]
 }
 ```
+
+`file-formats` is sorted by bytes descending. PRD storage view 3
+calls out file-format breakdown as a v1 deliverable; codec
+breakdown (parquet/zstd vs parquet/snappy) requires file-footer
+reads and stays v2+.
 
 ### 4.4 Schema evolution (PRD view 5)
 
