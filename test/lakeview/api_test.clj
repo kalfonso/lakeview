@@ -513,7 +513,14 @@
         (is (.contains body marker)
             (str "missing storage marker: " marker)))
       (is (not (.contains body "Storage view ships in slice 3"))
-          "placeholder card removed from #tab-storage"))))
+          "placeholder card removed from #tab-storage"))
+
+    (testing "active tab survives page refresh via location.hash (issue #79 fix)"
+      ;; Click handlers write `location.hash = tab.dataset.tab`;
+      ;; init reads the hash and activates the matching tab. Without
+      ;; this every refresh sends the user back to Health.
+      (is (.contains body "location.hash")
+          "tab click + init must read/write location.hash"))))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})

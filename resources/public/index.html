@@ -640,15 +640,43 @@
     load();
   }
 
-  // ---- tab switching (placeholders for non-Health tabs) -----------------
+  // ---- tab switching + URL-hash persistence -----------------------------
+  // Active tab survives a page refresh via `location.hash`; the user
+  // can also deep-link to a tab (e.g. /?catalog=...#storage).
+
+  function activateTab(name) {
+    const tab = document.querySelector('.tab[data-tab="' + name + '"]');
+    const panel = document.getElementById('tab-' + name);
+    if (!tab || !panel) return false;
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    panel.classList.add('active');
+    return true;
+  }
 
   document.querySelectorAll('.tab').forEach(t => {
     t.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      t.classList.add('active');
-      document.getElementById('tab-' + t.dataset.tab).classList.add('active');
+      if (activateTab(t.dataset.tab)) {
+        // Persist the selection so refresh + browser back/forward
+        // restore the same tab. Use replaceState rather than `=` on
+        // location.hash so we don't push a new history entry per
+        // click.
+        history.replaceState(null, '', '#' + t.dataset.tab);
+      }
     });
+  });
+
+  // Restore the active tab from the URL hash at load.
+  (function restoreTabFromHash() {
+    const fromHash = (location.hash || '').replace(/^#/, '');
+    if (fromHash) activateTab(fromHash);
+  })();
+
+  // Browser back/forward across tabs.
+  window.addEventListener('hashchange', () => {
+    const fromHash = (location.hash || '').replace(/^#/, '');
+    if (fromHash) activateTab(fromHash);
   });
 
   document.getElementById('btn-sync').addEventListener('click', () => load());
