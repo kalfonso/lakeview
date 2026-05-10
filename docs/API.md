@@ -412,6 +412,14 @@ calls out file-format breakdown as a v1 deliverable; codec
 breakdown (parquet/zstd vs parquet/snappy) requires file-footer
 reads and stays v2+.
 
+`time-travel-bytes` is the cumulative `added-files-size` across all
+snapshots minus the latest snapshot's contribution -- the "byte-size
+of snapshot history". A table with N snapshots reports the bytes
+added by every commit except the most recent one. Strict on-disk
+time-travel cost (bytes reclaimable by `expire_snapshots`) needs
+manifest-walk data the query-engine path does not expose; the v2
+direct-metadata-read path will compute it precisely.
+
 ### 4.4 Schema evolution (PRD view 5)
 
 ```

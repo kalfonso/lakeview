@@ -88,11 +88,15 @@
 
 (deftest storage-view-derives-bloat-multiplier
   ;; Needle order matters: the partition-cost SQL also references
-  ;; `events$files`; "added-files-size" (the new all-referenced fallback
-  ;; via $snapshots.summary), "GROUP BY partition", and
-  ;; "GROUP BY file_format" are the unique substrings per query.
+  ;; `events$files`; "added-files-size" (the all-referenced fallback
+  ;; via $snapshots.summary), "GROUP BY partition",
+  ;; "GROUP BY file_format" and "LIMIT 1" (the latest-added probe)
+  ;; are the unique substrings per query. LIMIT 1 needs to win over
+  ;; "added-files-size" so list it first.
   (let [eng    (td/scripted-engine
-                [["added-files-size"
+                [["LIMIT 1"
+                  [{:latest_added 80}]]
+                 ["added-files-size"
                   [{:all_referenced_bytes 300 :snapshot_count 4}]]
                  ["AS current_bytes"
                   [{:current_bytes 100}]]
@@ -105,7 +109,11 @@
         result (views/storage-view eng tref 50)]
     (is (= 100 (:current-bytes result)))
     (is (= 300 (:all-referenced-bytes result)))
-    (is (= 200 (:time-travel-bytes result)))
+    (testing "time-travel = total cumulative added MINUS latest snapshot's added (issue #79 fix)"
+      ;; Old definition `all_referenced - current_bytes` returned 200
+      ;; for this fixture. New definition returns `300 - 80 = 220`:
+      ;; the byte-size of every non-latest snapshot's commits.
+      (is (= 220 (:time-travel-bytes result))))
     (is (= 3.0 (:bloat-multiplier result)))
     (is (= 1 (count (:partitions result))))
     (testing "file-format breakdown is preserved newest-bytes-first (issue #79)"

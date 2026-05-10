@@ -357,10 +357,13 @@
 ;; ----- Storage tab (#79) -----------------------------------------------
 
 (def ^:private storage-engine
-  "Scripted engine with canned rows for the four queries
-   `views/storage-view` issues. Needle order: most specific first."
+  "Scripted engine with canned rows for the queries `views/storage-view`
+   issues. Needle order: most specific first. `LIMIT 1` wins over
+   `added-files-size` so the latest-added probe routes correctly."
   (td/scripted-engine
-   [["added-files-size"
+   [["LIMIT 1"
+     [{:latest_added 5000000000}]]
+    ["added-files-size"
      [{:all_referenced_bytes 612000000000 :snapshot_count 87}]]
     ["AS current_bytes"
      [{:current_bytes 410000000000}]]
@@ -392,7 +395,8 @@
           (testing "top-level byte numbers from the engine"
             (is (= 410000000000 (:current-bytes body)))
             (is (= 612000000000 (:all-referenced-bytes body)))
-            (is (= 202000000000 (:time-travel-bytes body))))
+            (is (= (- 612000000000 5000000000) (:time-travel-bytes body))
+                "time-travel = SUM(added-files-size) - latest_added (issue #79 fix)"))
           (testing "partitions list is populated"
             (is (= 2 (count (:partitions body)))))
           (testing "file-formats sorted by bytes desc"
