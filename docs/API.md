@@ -420,24 +420,36 @@ time-travel cost (bytes reclaimable by `expire_snapshots`) needs
 manifest-walk data the query-engine path does not expose; the v2
 direct-metadata-read path will compute it precisely.
 
-### 4.4 Schema evolution (PRD view 5)
+### 4.4 Schema (current state)
 
 ```
 GET /api/v1/catalogs/{catalog-id}/tables/{schema}.{table}/schema
 ```
 
-Mirrors `lakeview.views/schema-view`. Full per-schema column-level diff
-requires direct-metadata reading and is deferred to v2; the v1 response
-exposes the schema-id history and the current metadata pointer:
+Mirrors `lakeview.views/current-schema-view`. Reads Trino's
+`information_schema.columns` for the requested table and returns one
+row per column.
 
 ```json
 {
   "table-ref": {...},
-  "schema-ids": [1, 2, 3],
-  "current-schema-id": 3,
-  "metadata-pointer": {...}
+  "fields": [
+    {"ordinal": 1, "name": "order_id", "type": "bigint",
+     "required?": true,  "doc": "Primary key"},
+    {"ordinal": 2, "name": "status",   "type": "varchar",
+     "required?": false, "doc": ""}
+  ]
 }
 ```
+
+`required?` is derived from `is_nullable`: `NO` -> `true`, `YES` ->
+`false`. Live-computed via the query engine on each request; no
+PG cache. 503 if the deployment runs without a configured engine.
+
+Schema **evolution** (per-snapshot column diffs, PRD view 5) is a
+separate slice and will land at its own endpoint (e.g. `/schema/
+evolution`) once stable column IDs from the direct-metadata-read
+path are available.
 
 ### 4.5 Maintenance debt (PRD view 4)
 
