@@ -16,6 +16,7 @@ from pyiceberg.types import (
     IntegerType,
     LongType,
     TimestamptzType,
+    BinaryType,
 )
 from pyiceberg.partitioning import PartitionSpec, PartitionField
 from pyiceberg.transforms import DayTransform
@@ -46,11 +47,13 @@ def create_table_schema() -> Schema:
             ),
             required=False,
         ),
-        # Raw value bytes (base64 encoded) from IcebergConverter
+        # Raw Confluent wire-format bytes from IcebergConverter. Typed as
+        # binary so the Schema tab surfaces it as `binary`; the converter
+        # now writes raw bytes (Schema.OPTIONAL_BYTES_SCHEMA), not base64.
         NestedField(
             field_id=8,
             name="value_bytes",
-            field_type=StringType(),
+            field_type=BinaryType(),
             required=False,
         ),
     )

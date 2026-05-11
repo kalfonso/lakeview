@@ -17,7 +17,6 @@ import org.apache.kafka.connect.data.Struct;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -122,24 +121,24 @@ public class IcebergConverter extends AvroConverter {
 
     /**
      * Wrap the parent's deserialized result so the Iceberg sink sees
-     * {@code { value: <original>, value_bytes: <base64> }}. Package-private
-     * for unit testing without spinning up a schema registry.
+     * {@code { value: <original>, value_bytes: <raw bytes> }}. The
+     * raw bytes go in as {@link Schema#OPTIONAL_BYTES_SCHEMA} so the
+     * Iceberg sink evolves {@code value_bytes} to a {@code binary}
+     * column rather than a base64-encoded {@code varchar}.
+     * Package-private for unit testing without a schema registry.
      */
     static SchemaAndValue wrapValueAndBytes(SchemaAndValue deserialized, byte[] rawBytes) {
-        String valueBytesBase64 = rawBytes != null
-                ? Base64.getEncoder().encodeToString(rawBytes)
-                : null;
         Schema innerSchema = deserialized.schema();
         Object innerValue = deserialized.value();
 
         if (innerSchema != null && innerValue instanceof Struct) {
             Schema wrapped = SchemaBuilder.struct()
                     .field(VALUE_FIELD, innerSchema)
-                    .field(VALUE_BYTES_FIELD, Schema.OPTIONAL_STRING_SCHEMA)
+                    .field(VALUE_BYTES_FIELD, Schema.OPTIONAL_BYTES_SCHEMA)
                     .build();
             Struct wrappedStruct = new Struct(wrapped)
                     .put(VALUE_FIELD, innerValue)
-                    .put(VALUE_BYTES_FIELD, valueBytesBase64);
+                    .put(VALUE_BYTES_FIELD, rawBytes);
             return new SchemaAndValue(wrapped, wrappedStruct);
         }
         if (innerValue instanceof Map) {
@@ -147,7 +146,7 @@ public class IcebergConverter extends AvroConverter {
             // `value` before `value_bytes` when iterating.
             Map<String, Object> wrapped = new LinkedHashMap<>();
             wrapped.put(VALUE_FIELD, innerValue);
-            wrapped.put(VALUE_BYTES_FIELD, valueBytesBase64);
+            wrapped.put(VALUE_BYTES_FIELD, rawBytes);
             return new SchemaAndValue(null, wrapped);
         }
         return deserialized;

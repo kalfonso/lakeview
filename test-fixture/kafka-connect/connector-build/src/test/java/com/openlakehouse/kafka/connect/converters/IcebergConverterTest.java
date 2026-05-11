@@ -10,8 +10,7 @@ import org.apache.kafka.connect.data.SchemaBuilder;
 import org.apache.kafka.connect.data.Struct;
 import org.junit.jupiter.api.Test;
 
-import java.util.Base64;
-
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -51,7 +50,9 @@ class IcebergConverterTest {
 
         Field bytesField = outSchema.field(IcebergConverter.VALUE_BYTES_FIELD);
         assertNotNull(bytesField, "value_bytes field missing");
-        assertEquals(Schema.Type.STRING, bytesField.schema().type());
+        assertEquals(Schema.Type.BYTES, bytesField.schema().type(),
+                "value_bytes should be BYTES so the Iceberg column is `binary` "
+                        + "(not the prior STRING/base64 shape that surfaced as varchar)");
         assertTrue(bytesField.schema().isOptional(),
                 "value_bytes should be optional");
 
@@ -59,8 +60,9 @@ class IcebergConverterTest {
         Struct nested = outStruct.getStruct("value");
         assertEquals(42L, nested.getInt64("customer_id"));
         assertEquals("ada", nested.getString("first_name"));
-        assertEquals(Base64.getEncoder().encodeToString(rawBytes),
-                outStruct.getString(IcebergConverter.VALUE_BYTES_FIELD));
+        assertArrayEquals(rawBytes,
+                outStruct.getBytes(IcebergConverter.VALUE_BYTES_FIELD),
+                "value_bytes should carry the raw wire-format bytes verbatim");
     }
 
     @Test
