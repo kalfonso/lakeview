@@ -36,7 +36,18 @@
       (is (str/includes? sql "events$snapshots"))
       (is (str/includes? sql "added-files-size"))
       (is (str/includes? sql "ORDER BY committed_at DESC"))
-      (is (str/includes? sql "LIMIT 1")))))
+      (is (str/includes? sql "LIMIT 1"))))
+  (testing "current-schema-sql reads information_schema.columns (issue #81)"
+    (let [sql (t/current-schema-sql tref)]
+      (is (str/includes? sql "information_schema.columns"))
+      (is (str/includes? sql "ordinal_position"))
+      (is (str/includes? sql "column_name"))
+      (is (str/includes? sql "data_type"))
+      (is (str/includes? sql "is_nullable"))
+      (is (str/includes? sql "comment"))
+      (is (str/includes? sql "table_schema"))
+      (is (str/includes? sql "table_name"))
+      (is (str/includes? sql "ORDER BY ordinal_position")))))
 
 (deftest quotes-and-escapes-identifiers
   (testing "all three identifier parts are quoted"
