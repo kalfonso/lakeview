@@ -146,24 +146,21 @@
 (defn current-schema-view
   "Current-state field list for the Schema tab (issue #81).
 
-   Reads Trino's `information_schema.columns` and projects rows into
-   `{:fields [{:ordinal :name :type :required? :doc} ...]}`. Lighter
-   than `schema-view`, which is the (future) per-snapshot evolution
-   timeline. The current schema is enough to populate the Schema tab
-   today; v2 metadata-walk path will add stable column IDs and per-
-   schema diffs.
+   Loads the table through the catalog adapter -- which goes via the
+   Iceberg Java SDK -- so the field list and types come from the
+   Iceberg metadata itself, not a query engine's vocabulary. Output:
 
-   `:required?` derives from `is_nullable`: NO -> true, YES -> false."
-  [eng table-ref]
-  (let [rows (engine/execute-sql eng (trino/current-schema-sql table-ref))]
-    {:table-ref table-ref
-     :fields    (mapv (fn [r]
-                        {:ordinal   (:ordinal_position r)
-                         :name      (:column_name r)
-                         :type      (:data_type r)
-                         :required? (= "NO" (:is_nullable r))
-                         :doc       (or (:comment r) "")})
-                      rows)}))
+     {:table-ref ...
+      :schema-id N
+      :fields    [{:id N :name S :type S :required? bool :doc S} ...]}
+
+   `:id` is Iceberg's stable column id (survives renames). `:type` is
+   an Iceberg-native string -- `struct<...>`, `list<T>`, `map<K, V>`,
+   or a primitive like `binary` / `string` / `int` / `long` /
+   `timestamptz`. See `lakeview.catalog.iceberg-schema/schema->map`."
+  [cat table-ref]
+  (assoc (catalog/load-table-schema cat table-ref)
+         :table-ref table-ref))
 
 (defn schema-view
   "PRD view 5: schema evolution.

@@ -191,9 +191,10 @@
       </div>
       <div id="tab-schema" class="panel">
         <!-- Schema tab (current state, issue #81 / mockup line 495).
-             Field list from Trino information_schema.columns, with
-             client-side filter input + auto-refresh tick. PRD view 5
-             schema-evolution diff lives in a separate (future) tab. -->
+             Loaded through the catalog adapter (Iceberg Java SDK); the
+             # column carries Iceberg's stable column id, which survives
+             renames. PRD view 5 schema-evolution diff lives in a
+             separate (future) tab. -->
         <div class="table-wrap">
           <div class="section-head">
             <span class="section-head-title" id="schema-head">- fields</span>
@@ -203,7 +204,7 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width:40px" class="num">#</th>
+                <th style="width:40px" class="num">id</th>
                 <th>field name</th>
                 <th>type</th>
                 <th>required</th>
@@ -630,7 +631,7 @@
       : fields;
     document.getElementById('schema-rows').innerHTML = filtered.map(f =>
       '<tr>' +
-        '<td class="num mono">' + (f.ordinal == null ? '-' : f.ordinal) + '</td>' +
+        '<td class="num mono">' + (f.id == null ? '-' : f.id) + '</td>' +
         '<td style="color:#e6edf3;font-weight:500">' + (f.name || '-') + '</td>' +
         '<td><span class="type-pill">' + (f.type || '-') + '</span></td>' +
         '<td>' + (f['required?']

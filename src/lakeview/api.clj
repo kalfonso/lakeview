@@ -12,13 +12,17 @@
    dev token configured under `:auth :dev-token`. Real OIDC + role
    enforcement lands per `docs/API.md` §1.3 in a follow-up."
   (:require [clojure.java.io :as io]
+            [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [reitit.ring :as ring]
+            [lakeview.catalog.glue :as glue]
+            [lakeview.catalog.rest :as rest-catalog]
             [lakeview.json :as ljson]
             [lakeview.persistence :as p]
             [lakeview.timeline :as timeline]
-            [lakeview.views :as views]))
+            [lakeview.views :as views])
+  (:import (java.io Closeable)))
 
 (defn- problem
   "Build an `application/problem+json` body per `docs/API.md` §1.6."
@@ -368,32 +372,52 @@
           (json-response (-> (views/storage-view engine engine-tref top-n)
                              (assoc :table-ref tref))))))))
 
-(defn- schema-handler [{::keys [datasource engine]}]
-  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
-    (let [cat            (find-catalog datasource catalog-id)
-          [schema table] (split-schema-table table-ident)]
-      (cond
-        (or (nil? schema) (nil? table))
-        (problem {:status 400 :title "Invalid table identifier"
-                  :detail (str "Expected `schema.table`, got `" table-ident "`.")
-                  :instance (:uri req)})
+(defn default-catalog-opener
+  "Built-in catalog opener used by the schema endpoint when the deps
+   map does not supply one. Reads the catalog row's `:type` + `:config`
+   JSONB and returns a `Closeable` `lakeview.catalog/CatalogAdapter`.
 
-        (nil? cat)
-        (problem {:status 404 :title "Catalog not found"
-                  :detail (str "Catalog '" catalog-id "' is not registered.")
-                  :instance (:uri req)})
+   Per request: open, use, close. Iceberg's `RESTCatalog`/`GlueCatalog`
+   are cheap to construct (HTTP client setup); caching can land later
+   if the per-request cost shows up in profiles."
+  [cat]
+  (let [cfg (assoc (catalog-config cat) :id (:name cat))]
+    (case (:type cat)
+      "rest" (rest-catalog/open cfg)
+      "glue" (glue/open cfg)
+      (throw (ex-info (str "unsupported catalog type: " (pr-str (:type cat)))
+                      {:type (:type cat) :name (:name cat)})))))
 
-        (nil? engine)
-        (problem {:status 503 :title "Engine unavailable"
-                  :detail "Schema view requires a configured query engine."
-                  :instance (:uri req)})
+(defn- schema-handler [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
 
-        :else
-        (let [engine-tref {:catalog (engine-catalog-name cat)
-                           :schema  schema :table table}
-              tref        {:catalog (:name cat) :schema schema :table table}]
-          (json-response (-> (views/current-schema-view engine engine-tref)
-                             (assoc :table-ref tref))))))))
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (json-response (-> (views/current-schema-view adapter tref)
+                                     (assoc :table-ref tref)))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "schema-handler: failed to load %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
 
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
@@ -415,7 +439,7 @@
    that the catalog list (which leaks registered catalog names) is gated
    by the same auth check as the per-table health endpoint. `/healthz`
    and the static UI sit outside the gate by design."
-  [{:keys [datasource engine auth] :as deps}]
+  [{:keys [datasource engine auth catalog-opener] :as deps}]
   (ring/router
    [["/healthz" {:get (healthz-handler deps)}]
     ["/" {:get (index-handler deps)}]
@@ -436,11 +460,12 @@
      ;; the persisted metrics store. Issue #79.
      ["/catalogs/:catalog-id/tables/:table-ident/storage"
       {:get (storage-handler {::datasource datasource ::engine engine})}]
-     ;; /schema also live-computes via the engine (information_schema.
-     ;; columns). Issue #81. Future schema-evolution endpoint will
-     ;; live alongside.
+     ;; /schema loads the table through the catalog adapter (Iceberg
+     ;; Java SDK). Independent of the query engine -- the field list +
+     ;; types come straight from the Iceberg metadata.json. Issue #81.
      ["/catalogs/:catalog-id/tables/:table-ident/schema"
-      {:get (schema-handler {::datasource datasource ::engine engine})}]]]
+      {:get (schema-handler {::datasource     datasource
+                             ::catalog-opener catalog-opener})}]]]
    {}))
 
 (defn handler

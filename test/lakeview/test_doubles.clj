@@ -27,19 +27,21 @@
   ([id rows-by-needle]
    (->ScriptedEngine id rows-by-needle (atom []))))
 
-(defrecord StaticCatalog [id namespaces tables-by-ns snapshot-by-ref metadata-by-ref]
+(defrecord StaticCatalog [id namespaces tables-by-ns snapshot-by-ref metadata-by-ref schema-by-ref]
   catalog/CatalogAdapter
   (catalog-id [_] id)
   (list-namespaces [_] namespaces)
   (list-tables [_ ns] (get tables-by-ns ns []))
   (current-snapshot [_ table-ref] (get snapshot-by-ref table-ref))
-  (load-table-metadata [_ table-ref] (get metadata-by-ref table-ref)))
+  (load-table-metadata [_ table-ref] (get metadata-by-ref table-ref))
+  (load-table-schema [_ table-ref] (get schema-by-ref table-ref)))
 
 (defn static-catalog
   "Build a fully-static catalog double from a config map:
    {:id ... :namespaces [[ns]] :tables-by-ns {[ns] [tref]}
-    :snapshot-by-ref {tref {...}} :metadata-by-ref {tref {...}}}"
-  [{:keys [id namespaces tables-by-ns snapshot-by-ref metadata-by-ref]
+    :snapshot-by-ref {tref {...}} :metadata-by-ref {tref {...}}
+    :schema-by-ref {tref {:schema-id N :fields [...]}}}"
+  [{:keys [id namespaces tables-by-ns snapshot-by-ref metadata-by-ref schema-by-ref]
     :or   {id :test namespaces [] tables-by-ns {}
-           snapshot-by-ref {} metadata-by-ref {}}}]
-  (->StaticCatalog id namespaces tables-by-ns snapshot-by-ref metadata-by-ref))
+           snapshot-by-ref {} metadata-by-ref {} schema-by-ref {}}}]
+  (->StaticCatalog id namespaces tables-by-ns snapshot-by-ref metadata-by-ref schema-by-ref))

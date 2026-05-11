@@ -27,7 +27,17 @@
     "Return a map describing the table's full Iceberg metadata pointer:
      {:metadata-location :format-version :schema-id :partition-spec-id
       :sort-order-id :properties}. Used by the schema-evolution view (PRD
-     view 5) where metadata-view queries are insufficient."))
+     view 5) where metadata-view queries are insufficient.")
+  (load-table-schema [this table-ref]
+    "Return the table's current Iceberg schema as
+     {:schema-id N
+      :fields    [{:id N :name S :type S :required? bool :doc S} ...]}.
+     `:type` is an Iceberg-native string: primitives via the Iceberg
+     type's own `.toString()` (`string`, `binary`, `int`, `long`,
+     `timestamptz`, ...) and nested types formatted inline
+     (`struct<name type, ...>`, `list<T>`, `map<K, V>`). Used by the
+     Schema tab (PRD view 5 current state) so the UI does not depend on
+     a query engine's vocabulary."))
 
 (defn table-ref?
   "Predicate: is `x` a well-formed table reference?"

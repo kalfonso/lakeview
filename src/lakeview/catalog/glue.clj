@@ -10,7 +10,8 @@
    (issue #36). v1 supports the AWS SDK default credential provider
    chain (env vars, IAM role, profile); static credentials are passed
    through `:access-key`/`:secret-key` for LocalStack and dev only."
-  (:require [lakeview.catalog :as catalog])
+  (:require [lakeview.catalog :as catalog]
+            [lakeview.catalog.iceberg-schema :as ice])
   (:import (java.io Closeable)
            (org.apache.iceberg HasTableOperations Snapshot Table)
            (org.apache.iceberg.aws.glue GlueCatalog)
@@ -103,6 +104,11 @@
     (let [tid   (->table-identifier table-ref)
           table (.loadTable glue-catalog tid)]
       (table-metadata->map table)))
+
+  (load-table-schema [_ table-ref]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable glue-catalog tid)]
+      (ice/schema->map (.schema table) (.schemaId (.schema table)))))
 
   Closeable
   (close [_]

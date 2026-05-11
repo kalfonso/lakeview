@@ -10,7 +10,8 @@
    catalog (Polaris, Nessie, Snowflake-managed, the apache/iceberg-rest
    fixture). Engine-side metadata-view reads stay separate (see
    `lakeview.engine`)."
-  (:require [lakeview.catalog :as catalog])
+  (:require [lakeview.catalog :as catalog]
+            [lakeview.catalog.iceberg-schema :as ice])
   (:import (java.io Closeable)
            (org.apache.iceberg HasTableOperations Snapshot Table)
            (org.apache.iceberg.catalog Namespace TableIdentifier)
@@ -91,6 +92,11 @@
     (let [tid   (->table-identifier table-ref)
           table (.loadTable rest-catalog tid)]
       (table-metadata->map table)))
+
+  (load-table-schema [_ table-ref]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable rest-catalog tid)]
+      (ice/schema->map (.schema table) (.schemaId (.schema table)))))
 
   Closeable
   (close [_]

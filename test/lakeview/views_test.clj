@@ -182,34 +182,37 @@
     (is (= 3 (:current-schema-id result)))
     (is (= "s3://b/v9.json" (-> result :metadata-pointer :metadata-location)))))
 
-(deftest current-schema-view-projects-information-schema-rows
-  ;; Issue #81: Schema tab reads from Trino's `information_schema.columns`
-  ;; and projects rows into the field shape the UI renders.
-  (let [eng    (td/scripted-engine
-                [["information_schema.columns"
-                  [{:ordinal_position 1 :column_name "order_id"
-                    :data_type "bigint" :is_nullable "NO" :comment "Primary key"}
-                   {:ordinal_position 2 :column_name "event_date"
-                    :data_type "date"   :is_nullable "NO" :comment ""}
-                   {:ordinal_position 3 :column_name "status"
-                    :data_type "varchar" :is_nullable "YES" :comment "Order status"}]]])
-        result (views/current-schema-view eng tref)]
+(deftest current-schema-view-projects-catalog-schema
+  ;; Issue #81: Schema tab loads the table through the catalog adapter
+  ;; (Iceberg Java SDK) and surfaces fields in Iceberg-native vocabulary
+  ;; -- no query engine in the path.
+  (let [cat    (td/static-catalog
+                {:schema-by-ref
+                 {tref {:schema-id 4
+                        :fields [{:id 1 :name "order_id"
+                                  :type "long" :required? true :doc "Primary key"}
+                                 {:id 2 :name "event_date"
+                                  :type "date" :required? true :doc ""}
+                                 {:id 3 :name "status"
+                                  :type "string" :required? false :doc "Order status"}]}}})
+        result (views/current-schema-view cat tref)]
     (is (= tref (:table-ref result)))
+    (is (= 4 (:schema-id result)))
     (is (= 3 (count (:fields result))))
-    (testing "row shape preserves ordinal + name + type + required + doc"
+    (testing "field shape: stable id + name + type + required + doc"
       (let [f1 (first (:fields result))]
-        (is (= 1         (:ordinal f1)))
+        (is (= 1          (:id f1)))
         (is (= "order_id" (:name f1)))
-        (is (= "bigint"   (:type f1)))
-        (is (true?  (:required? f1)) "is_nullable=NO -> required? true")
+        (is (= "long"     (:type f1)))
+        (is (true?  (:required? f1)))
         (is (= "Primary key" (:doc f1)))))
-    (testing "is_nullable=YES -> required? false"
-      (is (false? (:required? (nth (:fields result) 2)))))
-    (testing "missing comment normalises to empty string"
-      (is (= "" (:doc (nth (:fields result) 1)))))))
+    (testing "optional column reports required? false"
+      (is (false? (:required? (nth (:fields result) 2)))))))
 
 (deftest current-schema-view-empty-table
-  (let [eng (td/scripted-engine [])
-        result (views/current-schema-view eng tref)]
+  (let [cat (td/static-catalog
+             {:schema-by-ref {tref {:schema-id 0 :fields []}}})
+        result (views/current-schema-view cat tref)]
     (is (= [] (:fields result))
-        "no rows -> empty fields vector, no NPE")))
+        "no fields -> empty vector, no NPE")
+    (is (= 0 (:schema-id result)))))
