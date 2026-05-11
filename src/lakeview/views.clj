@@ -143,6 +143,28 @@
        (map (fn [tr] {:table-ref tr :metrics (collect-metrics eng tr)}))
        health/rank-debt))
 
+(defn current-schema-view
+  "Current-state field list for the Schema tab (issue #81).
+
+   Reads Trino's `information_schema.columns` and projects rows into
+   `{:fields [{:ordinal :name :type :required? :doc} ...]}`. Lighter
+   than `schema-view`, which is the (future) per-snapshot evolution
+   timeline. The current schema is enough to populate the Schema tab
+   today; v2 metadata-walk path will add stable column IDs and per-
+   schema diffs.
+
+   `:required?` derives from `is_nullable`: NO -> true, YES -> false."
+  [eng table-ref]
+  (let [rows (engine/execute-sql eng (trino/current-schema-sql table-ref))]
+    {:table-ref table-ref
+     :fields    (mapv (fn [r]
+                        {:ordinal   (:ordinal_position r)
+                         :name      (:column_name r)
+                         :type      (:data_type r)
+                         :required? (= "NO" (:is_nullable r))
+                         :doc       (or (:comment r) "")})
+                      rows)}))
+
 (defn schema-view
   "PRD view 5: schema evolution.
 
