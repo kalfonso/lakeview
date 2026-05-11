@@ -52,7 +52,16 @@
                                      {:tenant-id tenant-id
                                       :name      name
                                       :type      type
-                                      :config    config})
+                                      ;; Persist `:trino_catalog` in
+                                      ;; the JSONB so the API can
+                                      ;; recover the engine-side
+                                      ;; catalog at request time
+                                      ;; (issue #79; /storage runs
+                                      ;; live against the engine).
+                                      :config    (cond-> (or config {})
+                                                   trino-catalog
+                                                   (assoc :trino_catalog
+                                                          trino-catalog))})
         nsid      (p/upsert-namespace! datasource
                                        {:catalog-id cid :parts namespace})
         engine-cat (or trino-catalog name)

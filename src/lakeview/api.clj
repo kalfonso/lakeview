@@ -17,7 +17,8 @@
             [reitit.ring :as ring]
             [lakeview.json :as ljson]
             [lakeview.persistence :as p]
-            [lakeview.timeline :as timeline]))
+            [lakeview.timeline :as timeline]
+            [lakeview.views :as views]))
 
 (defn- problem
   "Build an `application/problem+json` body per `docs/API.md` §1.6."
@@ -87,6 +88,32 @@
    ["SELECT id, name, type, config FROM catalogs
        WHERE name = ? AND deleted_at IS NULL" catalog-name]
    {:builder-fn rs/as-unqualified-kebab-maps}))
+
+(defn- catalog-config
+  "Decode the JSONB `:config` column on a catalog row to a Clojure map.
+   Returns `{}` when the column is missing or unparseable. Tests pass
+   plain Clojure maps via the stub datasource so we accept either."
+  [cat]
+  (let [v (:config cat)]
+    (cond
+      (nil? v)                       {}
+      (map? v)                       v
+      (instance? org.postgresql.util.PGobject v)
+      (try (ljson/read (.getValue ^org.postgresql.util.PGobject v))
+           (catch Exception _ {}))
+      (string? v) (try (ljson/read v) (catch Exception _ {}))
+      :else                          {})))
+
+(defn- engine-catalog-name
+  "Resolve the catalog name to use in engine SQL. Bootstrap stores
+   `:trino_catalog` in `catalogs.config` for cases where the lakeview
+   name and the Trino-side JDBC catalog id differ (see issue #79;
+   the docker fixture has `iceberg-rest` as the lakeview name and
+   `iceberg` as the Trino catalog). Falls back to the lakeview name
+   when not present."
+  [cat]
+  (or (:trino_catalog (catalog-config cat))
+      (:name cat)))
 
 (defn- ->table-ref
   "Compose the canonical table_ref string used in `tables.table_ref`."
@@ -293,6 +320,54 @@
                           :snapshots wire
                           :summary   (timeline/analyze wire)}))))))
 
+(def ^:private default-top-partitions 20)
+(def ^:private max-top-partitions     200)
+
+(defn- parse-top-partitions
+  "Resolve `?top-partitions=N` for the storage endpoint. Defaults to 20
+   per `docs/API.md` §4.3; clamps above 200; 0/invalid falls back to
+   default."
+  [v]
+  (let [n (try (Integer/parseInt (or v "")) (catch Exception _ nil))]
+    (cond
+      (or (nil? n) (<= n 0))     default-top-partitions
+      (> n max-top-partitions)   max-top-partitions
+      :else                      n)))
+
+(defn- storage-handler [{::keys [datasource engine]}]
+  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+    (let [cat            (find-catalog datasource catalog-id)
+          [schema table] (split-schema-table table-ident)
+          top-n          (parse-top-partitions (query-param req "top-partitions"))]
+      (cond
+        (or (nil? schema) (nil? table))
+        (problem {:status 400 :title "Invalid table identifier"
+                  :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                  :instance (:uri req)})
+
+        (nil? cat)
+        (problem {:status 404 :title "Catalog not found"
+                  :detail (str "Catalog '" catalog-id "' is not registered.")
+                  :instance (:uri req)})
+
+        (nil? engine)
+        ;; Storage view 3 live-computes via the engine. A deployment
+        ;; without a configured engine cannot serve this endpoint.
+        (problem {:status 503 :title "Engine unavailable"
+                  :detail "Storage view requires a configured query engine."
+                  :instance (:uri req)})
+
+        :else
+        (let [;; Engine SQL uses the Trino-side catalog id (e.g.
+              ;; `iceberg`); the URL uses the lakeview name (e.g.
+              ;; `iceberg-rest`). The response carries the lakeview
+              ;; name so the client URL round-trips.
+              engine-tref {:catalog (engine-catalog-name cat)
+                           :schema  schema :table table}
+              tref        {:catalog (:name cat) :schema schema :table table}]
+          (json-response (-> (views/storage-view engine engine-tref top-n)
+                             (assoc :table-ref tref))))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -313,7 +388,7 @@
    that the catalog list (which leaks registered catalog names) is gated
    by the same auth check as the per-table health endpoint. `/healthz`
    and the static UI sit outside the gate by design."
-  [{:keys [datasource auth] :as deps}]
+  [{:keys [datasource engine auth] :as deps}]
   (ring/router
    [["/healthz" {:get (healthz-handler deps)}]
     ["/" {:get (index-handler deps)}]
@@ -329,7 +404,11 @@
      ["/catalogs/:catalog-id/tables/:table-ident/trend"
       {:get (trend-handler {::datasource datasource})}]
      ["/catalogs/:catalog-id/tables/:table-ident/timeline"
-      {:get (timeline-handler {::datasource datasource})}]]]
+      {:get (timeline-handler {::datasource datasource})}]
+     ;; /storage live-computes via the engine -- it does not read from
+     ;; the persisted metrics store. Issue #79.
+     ["/catalogs/:catalog-id/tables/:table-ident/storage"
+      {:get (storage-handler {::datasource datasource ::engine engine})}]]]
    {}))
 
 (defn handler

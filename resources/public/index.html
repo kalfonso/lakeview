@@ -146,7 +146,48 @@
       </div>
 
       <div id="tab-storage" class="panel">
-        <div class="placeholder-card">Storage view ships in slice 3 (PRD view 3).</div>
+        <!-- Storage view (PRD view 3 / issue #79). Two cards on top:
+             time-travel retention bar + file-format breakdown bar.
+             Below: per-partition table. Live-computed via the engine
+             on each tick; no PG cache. Costs / orphan detection are
+             v2+ per PRD non-goals. -->
+        <div class="storage-grid">
+          <div class="storage-bar-card">
+            <div class="storage-bar-title">Time-travel retention</div>
+            <div class="storage-stack" id="storage-retention-bar"></div>
+            <div id="storage-retention-legend"></div>
+            <div style="font-size:10px;color:#484f58;margin-top:8px" id="storage-retention-foot">
+              orphan detection ships in v2 (PRD non-goal)
+            </div>
+          </div>
+          <div class="storage-bar-card">
+            <div class="storage-bar-title">File format</div>
+            <div class="storage-stack" id="storage-format-bar"></div>
+            <div id="storage-format-legend"></div>
+            <div style="font-size:10px;color:#484f58;margin-top:8px">
+              codec breakdown (parquet/zstd vs parquet/snappy) ships in v2
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <div class="section-head">
+            <span class="section-head-title">Per-partition cost attribution</span>
+            <span id="storage-empty" class="mono" style="display:none">collecting partition data...</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>partition value</th>
+                <th class="num">files</th>
+                <th class="num">current bytes</th>
+                <th class="num">retained bytes</th>
+                <th style="width:160px">share of largest</th>
+              </tr>
+            </thead>
+            <tbody id="partition-rows"></tbody>
+          </table>
+        </div>
       </div>
       <div id="tab-schema" class="panel">
         <div class="placeholder-card">Schema evolution ships in slice 5 (PRD view 5).</div>
@@ -435,6 +476,124 @@
     } catch (_e) { /* ignore -- next tick covers transient failures */ }
   }
 
+  // ---- Storage view (PRD view 3 / issue #79) ---------------------------
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n === 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return (n >= 100 ? n.toFixed(0) : n.toFixed(1)) + ' ' + units[i];
+  }
+
+  function renderRetentionBar(view) {
+    const cur  = Number(view['current-bytes']) || 0;
+    const trav = Number(view['time-travel-bytes']) || 0;
+    const tot  = cur + trav;
+    const pctC = tot ? Math.round((cur  / tot) * 100) : 0;
+    const pctT = tot ? Math.max(0, 100 - pctC) : 0;
+    const bar = document.getElementById('storage-retention-bar');
+    bar.innerHTML =
+      '<div class="storage-seg seg-current" style="width:' + pctC + '%">' +
+        (pctC >= 8 ? fmtBytes(cur) : '') +
+      '</div>' +
+      '<div class="storage-seg seg-retention" style="width:' + pctT + '%">' +
+        (pctT >= 8 ? fmtBytes(trav) : '') +
+      '</div>';
+    document.getElementById('storage-retention-legend').innerHTML =
+      '<div class="storage-legend-row">' +
+        '<span><span class="dot" style="background:#3fb950"></span>current snapshot</span>' +
+        '<span class="storage-cost">' + fmtBytes(cur) + '</span>' +
+      '</div>' +
+      '<div class="storage-legend-row">' +
+        '<span><span class="dot" style="background:#1f6feb"></span>retained (time-travel)</span>' +
+        '<span class="storage-cost">' + fmtBytes(trav) + '</span>' +
+      '</div>';
+  }
+
+  // Mockup-style swatch palette for the file-format bar; falls back
+  // to a neutral grey for formats beyond the documented top three.
+  const FORMAT_COLOR = {
+    PARQUET: '#3fb950',
+    ORC:     '#1f6feb',
+    AVRO:    '#d29922'
+  };
+  function colorFor(fmt) { return FORMAT_COLOR[fmt] || '#6e7681'; }
+
+  function renderFormatBar(view) {
+    const fmts = view['file-formats'] || [];
+    const total = fmts.reduce((acc, f) => acc + (Number(f.bytes) || 0), 0);
+    const bar = document.getElementById('storage-format-bar');
+    if (!fmts.length || total === 0) {
+      bar.innerHTML = '';
+      document.getElementById('storage-format-legend').innerHTML =
+        '<div class="storage-legend-row" style="color:#484f58">no data files in current snapshot</div>';
+      return;
+    }
+    bar.innerHTML = fmts.map(f => {
+      const pct = Math.round((Number(f.bytes) || 0) / total * 100);
+      return '<div class="storage-seg" style="background:' + colorFor(f['file-format']) +
+             ';width:' + pct + '%">' +
+             (pct >= 8 ? f['file-format'].toLowerCase() + ' ' + pct + '%' : '') +
+             '</div>';
+    }).join('');
+    document.getElementById('storage-format-legend').innerHTML = fmts.map(f =>
+      '<div class="storage-legend-row">' +
+        '<span><span class="dot" style="background:' + colorFor(f['file-format']) +
+          '"></span>' + f['file-format'].toLowerCase() + '</span>' +
+        '<span class="storage-cost">' + fmt.format(Number(f.files) || 0) + ' files - ' +
+          fmtBytes(f.bytes) + '</span>' +
+      '</div>'
+    ).join('');
+  }
+
+  function renderPartitions(view) {
+    const rows = view.partitions || [];
+    const empty = document.getElementById('storage-empty');
+    empty.style.display = rows.length === 0 ? '' : 'none';
+    // Share-of-largest: per-partition bar width relative to the largest
+    // partition in the response. Mockup uses a fixed-pixel approach;
+    // we use a percentage so the bar scales with the column width.
+    const maxBytes = rows.reduce((m, r) =>
+      Math.max(m, Number(r.partition_bytes) || 0), 0) || 1;
+    document.getElementById('partition-rows').innerHTML = rows.map(r => {
+      const bytes = Number(r.partition_bytes) || 0;
+      const pct = Math.round((bytes / maxBytes) * 100);
+      // Per the issue's open question: retained bytes column equals
+      // current bytes for v1 (mockup layout); v2 will diverge once
+      // per-partition retention is computed.
+      return '<tr>' +
+        '<td class="mono">' + (r.partition || '-') + '</td>' +
+        '<td class="num">' + fmt.format(Number(r.partition_files) || 0) + '</td>' +
+        '<td class="num">' + fmtBytes(bytes) + '</td>' +
+        '<td class="num">' + fmtBytes(bytes) + '</td>' +
+        '<td><div class="partition-bar-wrap">' +
+          '<div class="partition-bar" style="width:' + pct + '%"></div>' +
+        '</div></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function renderStorage(view) {
+    renderRetentionBar(view);
+    renderFormatBar(view);
+    renderPartitions(view);
+  }
+
+  async function loadStorage() {
+    const url = '/api/v1/catalogs/' + encodeURIComponent(TARGET.catalog) +
+                '/tables/' + encodeURIComponent(TARGET.schema) +
+                '.' + encodeURIComponent(TARGET.table) + '/storage?top-partitions=20';
+    try {
+      const headers = {'Accept': 'application/json'};
+      if (TARGET.token) headers['Authorization'] = 'Bearer ' + TARGET.token;
+      const r = await fetch(url, {headers});
+      if (!r.ok) return;
+      renderStorage(await r.json());
+    } catch (_e) { /* next tick covers transient failures */ }
+  }
+
   // ---- fetcher with in-flight dedup + visibility gating (#69) -----------
 
   let inFlight = false;
@@ -464,10 +623,11 @@
       renderStats(view);
       renderScoreCard(view);
       renderComponents(view);
-      // Refresh sparklines on the same tick. Distinct fetch
-      // (different endpoint) -- a stalled trend call does not
-      // block /health.
+      // Refresh sparklines + storage on the same tick. Distinct
+      // fetches (different endpoints) -- a stalled side call does
+      // not block /health, and each handles its own errors silently.
       loadTrend();
+      loadStorage();
     } catch (e) {
       showBanner('network error: ' + e.message, 'error');
     } finally {
@@ -480,15 +640,43 @@
     load();
   }
 
-  // ---- tab switching (placeholders for non-Health tabs) -----------------
+  // ---- tab switching + URL-hash persistence -----------------------------
+  // Active tab survives a page refresh via `location.hash`; the user
+  // can also deep-link to a tab (e.g. /?catalog=...#storage).
+
+  function activateTab(name) {
+    const tab = document.querySelector('.tab[data-tab="' + name + '"]');
+    const panel = document.getElementById('tab-' + name);
+    if (!tab || !panel) return false;
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    panel.classList.add('active');
+    return true;
+  }
 
   document.querySelectorAll('.tab').forEach(t => {
     t.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
-      t.classList.add('active');
-      document.getElementById('tab-' + t.dataset.tab).classList.add('active');
+      if (activateTab(t.dataset.tab)) {
+        // Persist the selection so refresh + browser back/forward
+        // restore the same tab. Use replaceState rather than `=` on
+        // location.hash so we don't push a new history entry per
+        // click.
+        history.replaceState(null, '', '#' + t.dataset.tab);
+      }
     });
+  });
+
+  // Restore the active tab from the URL hash at load.
+  (function restoreTabFromHash() {
+    const fromHash = (location.hash || '').replace(/^#/, '');
+    if (fromHash) activateTab(fromHash);
+  })();
+
+  // Browser back/forward across tabs.
+  window.addEventListener('hashchange', () => {
+    const fromHash = (location.hash || '').replace(/^#/, '');
+    if (fromHash) activateTab(fromHash);
   });
 
   document.getElementById('btn-sync').addEventListener('click', () => load());

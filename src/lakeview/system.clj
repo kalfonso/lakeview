@@ -85,8 +85,12 @@
                         (log/info "Bootstrapping catalog" (:name bootstrap))
                         (bootstrap/bootstrap! datasource bootstrap))
         engine-rec    (build-engine engine)
+        ;; The engine reaches the API handler so /storage (issue #79)
+        ;; can live-compute via the QueryEngine. Other endpoints stay
+        ;; PG-cached.
         handler       (api/handler {:datasource datasource
-                                    :auth (or auth {})})
+                                    :engine     engine-rec
+                                    :auth       (or auth {})})
         server        (when http
                         (jetty/run-jetty handler
                                          (merge {:port 8090 :join? false} http)))

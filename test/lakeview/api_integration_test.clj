@@ -70,7 +70,12 @@
                                      {:tenant-id tenant-id
                                       :name      cat-name
                                       :type      "rest"
-                                      :config    {:url "http://localhost:8181"}})
+                                      ;; `:trino_catalog` lets the
+                                      ;; storage handler (#79) recover
+                                      ;; the engine-side catalog id when
+                                      ;; the URL uses a different name.
+                                      :config    {:url "http://localhost:8181"
+                                                  :trino_catalog "iceberg"}})
         nsid      (p/upsert-namespace! datasource
                                        {:catalog-id cid :parts ["demo"]})
         tid       (p/upsert-table! datasource
@@ -206,3 +211,42 @@
       (is (= 401 (:status resp)))
       (is (= "application/problem+json"
              (get-in resp [:headers "Content-Type"]))))))
+
+(deftest ^:integration storage-endpoint-end-to-end
+  ;; Issue #79: the storage view live-computes via the engine -- no
+  ;; persisted scan required, just a registered catalog row so the URL
+  ;; resolves. The fixture's `iceberg.demo.customers` table has at
+  ;; least one snapshot once `make fixture-generate` has run.
+  (if (skip-full?)
+    (println "[skip] storage-integration -- Trino or Postgres unreachable")
+    (let [datasource (ds)
+          _          (migrations/migrate! {:jdbcUrl pg-url})
+          {:keys [catalog-name]} (seed-table! datasource)]
+      (with-engine [eng]
+        (let [handler (api/handler {:datasource datasource
+                                    :engine     eng
+                                    :auth       {}})
+              uri     (str "/api/v1/catalogs/" catalog-name
+                           "/tables/demo.customers/storage")
+              resp    (handler {:request-method :get :uri uri})
+              body    (ljson/read (:body resp))]
+          (is (= 200 (:status resp)) (str "body=" (:body resp)))
+          (is (= "application/json; charset=utf-8"
+                 (get-in resp [:headers "Content-Type"])))
+          (testing "table-ref echoes the URL params"
+            (is (= {:catalog catalog-name :schema "demo" :table "customers"}
+                   (:table-ref body))))
+          (testing "byte counts are non-negative integers"
+            (is (integer? (:current-bytes body)))
+            (is (integer? (:all-referenced-bytes body)))
+            (is (>= (:current-bytes body) 0))
+            (is (>= (:all-referenced-bytes body) 0)))
+          (testing "file-formats list contains at least PARQUET when data has been written"
+            ;; The kafka-connect Iceberg sink writes parquet; the list
+            ;; may be empty for a freshly created table with zero
+            ;; commits, in which case we just assert the shape.
+            (is (vector? (:file-formats body)))
+            (doseq [ff (:file-formats body)]
+              (is (contains? ff :file-format))
+              (is (integer? (:files ff)))
+              (is (integer? (:bytes ff))))))))))

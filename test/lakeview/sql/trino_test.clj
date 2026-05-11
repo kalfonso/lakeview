@@ -23,7 +23,20 @@
     ;; `summary['added-files-size']` across the snapshot history.
     (let [sql (t/all-referenced-bytes-sql tref)]
       (is (str/includes? sql "events$snapshots"))
-      (is (str/includes? sql "added-files-size")))))
+      (is (str/includes? sql "added-files-size"))))
+  (testing "file-format-sql aggregates $files by file_format (issue #79)"
+    (let [sql (t/file-format-sql tref)]
+      (is (str/includes? sql "events$files"))
+      (is (str/includes? sql "file_format"))
+      (is (str/includes? sql "WHERE content = 0")
+          "scopes to data files, not delete files")
+      (is (str/includes? sql "GROUP BY file_format"))))
+  (testing "latest-snapshot-added-bytes-sql pulls just the newest commit's size"
+    (let [sql (t/latest-snapshot-added-bytes-sql tref)]
+      (is (str/includes? sql "events$snapshots"))
+      (is (str/includes? sql "added-files-size"))
+      (is (str/includes? sql "ORDER BY committed_at DESC"))
+      (is (str/includes? sql "LIMIT 1")))))
 
 (deftest quotes-and-escapes-identifiers
   (testing "all three identifier parts are quoted"

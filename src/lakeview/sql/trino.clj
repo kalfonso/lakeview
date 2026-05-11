@@ -115,6 +115,42 @@
    "  COUNT(*) AS snapshot_count\n"
    "FROM " (qualify table-ref "snapshots")))
 
+(defn latest-snapshot-added-bytes-sql
+  "Bytes added by the newest snapshot only. Storage view 3 computes
+   `time-travel-bytes` as
+     SUM(added-files-size across all) - latest_added
+   so a table with N snapshots reports the cumulative size of every
+   commit EXCEPT the newest. The old definition
+     all_referenced - current_bytes
+   returned 0 for any append-only table (every file added is still
+   referenced by the latest snapshot, so all_referenced == current).
+   The new definition is non-zero for any table with >1 snapshot and
+   represents `size of snapshot history` more usefully than strict
+   on-disk time-travel cost (issue #79 follow-up)."
+  [table-ref]
+  (str
+   "SELECT COALESCE(CAST(summary['added-files-size'] AS BIGINT), 0) AS latest_added\n"
+   "FROM " (qualify table-ref "snapshots") "\n"
+   "ORDER BY committed_at DESC\n"
+   "LIMIT 1"))
+
+(defn file-format-sql
+  "File-format breakdown for the current snapshot's data files. PRD
+   storage view 3 calls out file-format breakdown as a v1 deliverable;
+   codec breakdown (parquet/zstd vs parquet/snappy) is v2+ because
+   Trino's `$files` view does not expose the codec column.
+
+   Returns one row per format with the file count and total bytes."
+  [table-ref]
+  (str
+   "SELECT file_format,\n"
+   "  COUNT(*) AS files,\n"
+   "  COALESCE(SUM(file_size_in_bytes), 0) AS bytes\n"
+   "FROM " (qualify table-ref "files") "\n"
+   "WHERE content = 0\n"
+   "GROUP BY file_format\n"
+   "ORDER BY bytes DESC"))
+
 (defn partition-cost-sql
   "Top `limit` partitions by stored bytes for the current snapshot."
   [table-ref limit]
