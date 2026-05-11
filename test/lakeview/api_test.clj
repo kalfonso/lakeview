@@ -435,6 +435,67 @@
           (is (= "application/problem+json"
                  (get-in r [:headers "Content-Type"]))))))))
 
+;; ----- Schema tab (#81) -----------------------------------------------
+
+(def ^:private schema-engine
+  "Scripted engine for the Schema tab tests. The needle matches the
+   Trino information_schema.columns query."
+  (td/scripted-engine
+   [["information_schema.columns"
+     [{:ordinal_position 1 :column_name "order_id" :data_type "bigint"
+       :is_nullable "NO" :comment "Primary key"}
+      {:ordinal_position 2 :column_name "status" :data_type "varchar"
+       :is_nullable "YES" :comment ""}]]]))
+
+(deftest ^:unit schema-endpoint-shape
+  ;; docs/API.md §4.4 (issue #81 form). Resolves the catalog, calls
+  ;; views/current-schema-view through the live engine.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub (stub-ds {#"FROM catalogs" catalog-row})
+        h    (api/handler {:datasource stub :auth {} :engine schema-engine})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/schema"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                 (:table-ref body)))
+          (testing "fields list carries the projected shape"
+            (let [fs (:fields body)]
+              (is (= 2 (count fs)))
+              (let [f1 (first fs)]
+                (is (= 1 (:ordinal f1)))
+                (is (= "order_id" (:name f1)))
+                (is (= "bigint"   (:type f1)))
+                (is (true?  (:required? f1)))
+                (is (= "Primary key" (:doc f1))))
+              (testing "nullable column reports required? false"
+                (is (false? (:required? (second fs))))))))))))
+
+(deftest ^:unit schema-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {} :engine schema-engine})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/schema"})]
+          (is (= 404 (:status r)))
+          (is (= "application/problem+json"
+                 (get-in r [:headers "Content-Type"]))))))))
+
+(deftest ^:unit schema-endpoint-503-when-engine-absent
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub (stub-ds {#"FROM catalogs" catalog-row})
+        h    (api/handler {:datasource stub :auth {} :engine nil})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/schema"})]
+          (is (= 503 (:status r)))
+          (is (= "application/problem+json"
+                 (get-in r [:headers "Content-Type"]))))))))
+
 (deftest ^:unit storage-endpoint-503-when-engine-absent
   ;; If the deployment is configured without an engine (e.g. the dev
   ;; profile drops LAKEVIEW_TRINO_URL), the storage handler cannot
@@ -553,4 +614,5 @@
                      ".storage-legend-row"
                      ".partition-bar"]]
         (is (.contains css klass)
-            (str "missing storage rule: " klass))))))
+            (str "missing storage rule: " klass))))
+))

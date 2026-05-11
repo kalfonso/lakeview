@@ -368,6 +368,33 @@
           (json-response (-> (views/storage-view engine engine-tref top-n)
                              (assoc :table-ref tref))))))))
 
+(defn- schema-handler [{::keys [datasource engine]}]
+  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+    (let [cat            (find-catalog datasource catalog-id)
+          [schema table] (split-schema-table table-ident)]
+      (cond
+        (or (nil? schema) (nil? table))
+        (problem {:status 400 :title "Invalid table identifier"
+                  :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                  :instance (:uri req)})
+
+        (nil? cat)
+        (problem {:status 404 :title "Catalog not found"
+                  :detail (str "Catalog '" catalog-id "' is not registered.")
+                  :instance (:uri req)})
+
+        (nil? engine)
+        (problem {:status 503 :title "Engine unavailable"
+                  :detail "Schema view requires a configured query engine."
+                  :instance (:uri req)})
+
+        :else
+        (let [engine-tref {:catalog (engine-catalog-name cat)
+                           :schema  schema :table table}
+              tref        {:catalog (:name cat) :schema schema :table table}]
+          (json-response (-> (views/current-schema-view engine engine-tref)
+                             (assoc :table-ref tref))))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -408,7 +435,12 @@
      ;; /storage live-computes via the engine -- it does not read from
      ;; the persisted metrics store. Issue #79.
      ["/catalogs/:catalog-id/tables/:table-ident/storage"
-      {:get (storage-handler {::datasource datasource ::engine engine})}]]]
+      {:get (storage-handler {::datasource datasource ::engine engine})}]
+     ;; /schema also live-computes via the engine (information_schema.
+     ;; columns). Issue #81. Future schema-evolution endpoint will
+     ;; live alongside.
+     ["/catalogs/:catalog-id/tables/:table-ident/schema"
+      {:get (schema-handler {::datasource datasource ::engine engine})}]]]
    {}))
 
 (defn handler
