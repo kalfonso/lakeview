@@ -190,7 +190,29 @@
         </div>
       </div>
       <div id="tab-schema" class="panel">
-        <div class="placeholder-card">Schema evolution ships in slice 5 (PRD view 5).</div>
+        <!-- Schema tab (current state, issue #81 / mockup line 495).
+             Field list from Trino information_schema.columns, with
+             client-side filter input + auto-refresh tick. PRD view 5
+             schema-evolution diff lives in a separate (future) tab. -->
+        <div class="table-wrap">
+          <div class="section-head">
+            <span class="section-head-title" id="schema-head">- fields</span>
+            <input class="search-box" id="schema-filter"
+                   placeholder="Filter fields..." />
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:40px" class="num">#</th>
+                <th>field name</th>
+                <th>type</th>
+                <th>required</th>
+                <th>doc</th>
+              </tr>
+            </thead>
+            <tbody id="schema-rows"></tbody>
+          </table>
+        </div>
       </div>
       <div id="tab-snapshots" class="panel">
         <div class="placeholder-card">Per-snapshot detail (operation, files added/deleted, engine) ships in a follow-up.</div>
@@ -594,6 +616,57 @@
     } catch (_e) { /* next tick covers transient failures */ }
   }
 
+  // ---- Schema (current state / issue #81) ------------------------------
+
+  let schemaFields = [];
+
+  function renderSchemaRows(fields) {
+    const q = (document.getElementById('schema-filter').value || '').toLowerCase();
+    const filtered = q
+      ? fields.filter(f =>
+          (f.name || '').toLowerCase().includes(q) ||
+          (f.type || '').toLowerCase().includes(q) ||
+          (f.doc  || '').toLowerCase().includes(q))
+      : fields;
+    document.getElementById('schema-rows').innerHTML = filtered.map(f =>
+      '<tr>' +
+        '<td class="num mono">' + (f.ordinal == null ? '-' : f.ordinal) + '</td>' +
+        '<td style="color:#e6edf3;font-weight:500">' + (f.name || '-') + '</td>' +
+        '<td><span class="type-pill">' + (f.type || '-') + '</span></td>' +
+        '<td>' + (f['required?']
+          ? '<span class="badge badge-amber" style="font-size:10px">required</span>'
+          : '<span style="color:#484f58;font-size:11px">optional</span>') + '</td>' +
+        '<td style="color:#6e7681">' + (f.doc || '') + '</td>' +
+      '</tr>'
+    ).join('');
+  }
+
+  function renderSchema(view) {
+    schemaFields = view.fields || [];
+    document.getElementById('schema-head').textContent =
+      schemaFields.length + ' field' + (schemaFields.length === 1 ? '' : 's');
+    renderSchemaRows(schemaFields);
+  }
+
+  async function loadSchema() {
+    const url = '/api/v1/catalogs/' + encodeURIComponent(TARGET.catalog) +
+                '/tables/' + encodeURIComponent(TARGET.schema) +
+                '.' + encodeURIComponent(TARGET.table) + '/schema';
+    try {
+      const headers = {'Accept': 'application/json'};
+      if (TARGET.token) headers['Authorization'] = 'Bearer ' + TARGET.token;
+      const r = await fetch(url, {headers});
+      if (!r.ok) return;
+      renderSchema(await r.json());
+    } catch (_e) { /* next tick covers transient failures */ }
+  }
+
+  // Filter is purely client-side over the last fetched response so
+  // typing does not re-hit Trino on every keystroke.
+  document.getElementById('schema-filter').addEventListener('input', () => {
+    renderSchemaRows(schemaFields);
+  });
+
   // ---- fetcher with in-flight dedup + visibility gating (#69) -----------
 
   let inFlight = false;
@@ -623,11 +696,13 @@
       renderStats(view);
       renderScoreCard(view);
       renderComponents(view);
-      // Refresh sparklines + storage on the same tick. Distinct
-      // fetches (different endpoints) -- a stalled side call does
-      // not block /health, and each handles its own errors silently.
+      // Refresh sparklines + storage + schema on the same tick.
+      // Distinct fetches (different endpoints) -- a stalled side
+      // call does not block /health, and each handles its own
+      // errors silently.
       loadTrend();
       loadStorage();
+      loadSchema();
     } catch (e) {
       showBanner('network error: ' + e.message, 'error');
     } finally {

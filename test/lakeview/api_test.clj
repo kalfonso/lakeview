@@ -580,6 +580,19 @@
       (is (not (.contains body "Storage view ships in slice 3"))
           "placeholder card removed from #tab-storage"))
 
+    (testing "Schema tab is wired live (issue #81)"
+      ;; Replaces the slice-5 placeholder with the current-schema
+      ;; field table + filter input.
+      (doseq [marker ["id=\"tab-schema\""
+                      "id=\"schema-head\""
+                      "id=\"schema-filter\""
+                      "id=\"schema-rows\""
+                      "/schema"]]
+        (is (.contains body marker)
+            (str "missing schema marker: " marker)))
+      (is (not (.contains body "Schema evolution ships in slice 5"))
+          "placeholder card removed from #tab-schema"))
+
     (testing "active tab survives page refresh via location.hash (issue #79 fix)"
       ;; Click handlers write `location.hash = tab.dataset.tab`;
       ;; init reads the hash and activates the matching tab. Without
@@ -615,4 +628,6 @@
                      ".partition-bar"]]
         (is (.contains css klass)
             (str "missing storage rule: " klass))))
-))
+    (testing "schema type-pill class is served (issue #81)"
+      (is (.contains css ".type-pill")
+          "Schema tab's type-pill chip rule must be in the stylesheet"))))
