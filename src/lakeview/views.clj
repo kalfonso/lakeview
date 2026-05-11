@@ -143,6 +143,44 @@
        (map (fn [tr] {:table-ref tr :metrics (collect-metrics eng tr)}))
        health/rank-debt))
 
+(defn- rewrite-trino-type
+  "Convert Trino's `row(field type, ...)` syntax to Iceberg's
+   `struct<...>` so the Schema tab speaks the same vocabulary as the
+   rest of the product. Walks parentheses with a stack so only the
+   parens opened by `row(` flip to `<>`; constructs like
+   `timestamp(6) with time zone` and `decimal(10,2)` are left alone."
+  [^String s]
+  (when s
+    (let [sb    (StringBuilder. (.length s))
+          stack (java.util.ArrayDeque.)
+          n     (.length s)]
+      (loop [i 0]
+        (if (>= i n)
+          (.toString sb)
+          (let [ch (.charAt s i)]
+            (cond
+              (and (or (= ch \r) (= ch \R))
+                   (<= (+ i 4) n)
+                   (.equalsIgnoreCase (.substring s i (+ i 4)) "row("))
+              (do (.append sb "struct<")
+                  (.push stack :struct)
+                  (recur (+ i 4)))
+
+              (= ch \()
+              (do (.append sb \()
+                  (.push stack :paren)
+                  (recur (inc i)))
+
+              (= ch \))
+              (do (if (= :struct (.poll stack))
+                    (.append sb \>)
+                    (.append sb \)))
+                  (recur (inc i)))
+
+              :else
+              (do (.append sb ch)
+                  (recur (inc i))))))))))
+
 (defn current-schema-view
   "Current-state field list for the Schema tab (issue #81).
 
@@ -153,14 +191,16 @@
    today; v2 metadata-walk path will add stable column IDs and per-
    schema diffs.
 
-   `:required?` derives from `is_nullable`: NO -> true, YES -> false."
+   `:required?` derives from `is_nullable`: NO -> true, YES -> false.
+   Trino's `row(...)` is rewritten to Iceberg's `struct<...>` before
+   the row reaches the UI."
   [eng table-ref]
   (let [rows (engine/execute-sql eng (trino/current-schema-sql table-ref))]
     {:table-ref table-ref
      :fields    (mapv (fn [r]
                         {:ordinal   (:ordinal_position r)
                          :name      (:column_name r)
-                         :type      (:data_type r)
+                         :type      (rewrite-trino-type (:data_type r))
                          :required? (= "NO" (:is_nullable r))
                          :doc       (or (:comment r) "")})
                       rows)}))
