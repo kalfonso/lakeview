@@ -213,3 +213,35 @@
         result (views/current-schema-view eng tref)]
     (is (= [] (:fields result))
         "no rows -> empty fields vector, no NPE")))
+
+(deftest current-schema-view-rewrites-row-to-struct
+  ;; Trino's information_schema.columns reports complex types in its own
+  ;; `row(field type, ...)` syntax. The Schema tab is an Iceberg
+  ;; observability surface, so the UI should see Iceberg-native
+  ;; `struct<...>` instead. Other parenthesised constructs
+  ;; (timestamp(6) with time zone, decimal(10,2)) must not be touched.
+  (let [eng    (td/scripted-engine
+                [["information_schema.columns"
+                  [{:ordinal_position 1 :column_name "kafka_metadata"
+                    :data_type "row(topic varchar, partition integer, offset bigint, timestamp timestamp(6) with time zone)"
+                    :is_nullable "YES" :comment ""}
+                   {:ordinal_position 2 :column_name "value"
+                    :data_type "row(customer_id bigint, address row(street varchar, zip_code varchar), created_at timestamp(6) with time zone)"
+                    :is_nullable "YES" :comment ""}
+                   {:ordinal_position 3 :column_name "amount"
+                    :data_type "decimal(10,2)"
+                    :is_nullable "YES" :comment ""}
+                   {:ordinal_position 4 :column_name "value_bytes"
+                    :data_type "varbinary"
+                    :is_nullable "YES" :comment ""}]]])
+        fields (-> (views/current-schema-view eng tref) :fields)]
+    (testing "top-level row(...) -> struct<...> with timestamp(6) preserved"
+      (is (= "struct<topic varchar, partition integer, offset bigint, timestamp timestamp(6) with time zone>"
+             (:type (nth fields 0)))))
+    (testing "nested row inside another row both convert"
+      (is (= "struct<customer_id bigint, address struct<street varchar, zip_code varchar>, created_at timestamp(6) with time zone>"
+             (:type (nth fields 1)))))
+    (testing "decimal(p,s) keeps its parentheses"
+      (is (= "decimal(10,2)" (:type (nth fields 2)))))
+    (testing "scalar types pass through unchanged"
+      (is (= "varbinary" (:type (nth fields 3)))))))
