@@ -243,5 +243,19 @@
              (:type (nth fields 1)))))
     (testing "decimal(p,s) keeps its parentheses"
       (is (= "decimal(10,2)" (:type (nth fields 2)))))
-    (testing "scalar types pass through unchanged"
-      (is (= "varbinary" (:type (nth fields 3)))))))
+    (testing "Trino's varbinary maps to Iceberg's binary"
+      (is (= "binary" (:type (nth fields 3)))
+          "Trino spells Iceberg's `binary` as `varbinary`; the Schema tab
+           should display the Iceberg-native name."))))
+
+(deftest current-schema-view-varbinary-token-only
+  ;; Guard rail for the `varbinary -> binary` rewrite: it must match
+  ;; whole tokens only, never a substring inside a longer identifier
+  ;; (e.g. a hypothetical struct field called `varbinary_metadata`).
+  (let [eng (td/scripted-engine
+             [["information_schema.columns"
+               [{:ordinal_position 1 :column_name "x"
+                 :data_type "row(varbinary_metadata varchar, payload varbinary)"
+                 :is_nullable "YES" :comment ""}]]])
+        f1  (first (:fields (views/current-schema-view eng tref)))]
+    (is (= "struct<varbinary_metadata varchar, payload binary>" (:type f1)))))

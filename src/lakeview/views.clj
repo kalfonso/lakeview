@@ -13,7 +13,8 @@
      3. storage-size        -> storage-view
      4. maintenance-debt    -> debt-view
      5. schema-evolution    -> schema-view"
-  (:require [lakeview.engine :as engine]
+  (:require [clojure.string :as str]
+            [lakeview.engine :as engine]
             [lakeview.health :as health]
             [lakeview.catalog :as catalog]
             [lakeview.timeline :as timeline]
@@ -143,12 +144,32 @@
        (map (fn [tr] {:table-ref tr :metrics (collect-metrics eng tr)}))
        health/rank-debt))
 
+(def ^:private trino->iceberg-token
+  "Whole-token rewrites applied after the row→struct walk so the Schema
+   tab speaks Iceberg vocabulary. Extend cautiously: every entry has to
+   be safe to apply by whole-word substitution, never as a substring."
+  {"varbinary" "binary"})
+
+(defn- rewrite-trino-tokens
+  "Replace Trino type identifiers with Iceberg-native names using
+   `trino->iceberg-token`. Matches on word boundaries so identifiers
+   like `varbinary_metadata` keep their `varbinary` prefix."
+  [^String s]
+  (reduce (fn [acc [trino iceberg]]
+            (str/replace acc
+                         (re-pattern (str "\\b" (java.util.regex.Pattern/quote trino) "\\b"))
+                         iceberg))
+          s
+          trino->iceberg-token))
+
 (defn- rewrite-trino-type
   "Convert Trino's `row(field type, ...)` syntax to Iceberg's
    `struct<...>` so the Schema tab speaks the same vocabulary as the
    rest of the product. Walks parentheses with a stack so only the
    parens opened by `row(` flip to `<>`; constructs like
-   `timestamp(6) with time zone` and `decimal(10,2)` are left alone."
+   `timestamp(6) with time zone` and `decimal(10,2)` are left alone.
+   Whole-token Trino->Iceberg renames (e.g. varbinary -> binary) run
+   after the structural rewrite."
   [^String s]
   (when s
     (let [sb    (StringBuilder. (.length s))
@@ -156,7 +177,7 @@
           n     (.length s)]
       (loop [i 0]
         (if (>= i n)
-          (.toString sb)
+          (rewrite-trino-tokens (.toString sb))
           (let [ch (.charAt s i)]
             (cond
               (and (or (= ch \r) (= ch \R))
