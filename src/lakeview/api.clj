@@ -458,6 +458,41 @@
                         :detail (.getMessage e)
                         :instance (:uri req)}))))))))
 
+(defn- snapshots-handler
+  "Return the table's snapshot list (newest first) via the catalog
+   adapter. Each entry carries the Iceberg snapshot summary map so the
+   UI's click-to-detail stat-card can render without a second
+   roundtrip. Issue #86."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
+
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (json-response (views/snapshots-view adapter tref))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "snapshots-handler: failed to load %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -510,7 +545,15 @@
      ;; Backs the Schema tab's "View JSON" popup.
      ["/catalogs/:catalog-id/tables/:table-ident/schema/full"
       {:get (schema-full-handler {::datasource     datasource
-                                  ::catalog-opener catalog-opener})}]]]
+                                  ::catalog-opener catalog-opener})}]
+     ;; /snapshots returns the table's snapshot list (newest first)
+     ;; loaded through the catalog adapter (Iceberg SDK). Backs the
+     ;; Snapshots tab (issue #86); each row carries the Iceberg
+     ;; summary map so the click-to-detail card needs no second
+     ;; roundtrip.
+     ["/catalogs/:catalog-id/tables/:table-ident/snapshots"
+      {:get (snapshots-handler {::datasource     datasource
+                                ::catalog-opener catalog-opener})}]]]
    {}))
 
 (defn handler

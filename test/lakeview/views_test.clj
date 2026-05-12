@@ -216,3 +216,42 @@
     (is (= [] (:fields result))
         "no fields -> empty vector, no NPE")
     (is (= 0 (:schema-id result)))))
+
+(deftest snapshots-view-projects-list-from-catalog
+  ;; Issue #86: the Snapshots tab loads the table's snapshot list via
+  ;; the catalog adapter (Iceberg Java SDK) and surfaces them
+  ;; newest-first, with the current snapshot marked.
+  (let [snap1 {:snapshot-id 1 :parent-id nil
+               :committed-at-ms 1000 :operation "append"
+               :schema-id 0
+               :summary {"engine-name"        "kafka-connect"
+                         "added-data-files"   "12"
+                         "added-records"      "1200"}
+               :current? false}
+        snap2 {:snapshot-id 9223372036854775000 :parent-id 1
+               :committed-at-ms 2000 :operation "overwrite"
+               :schema-id 1
+               :summary {"engine-name" "trino"}
+               :current? true}
+        cat   (td/static-catalog
+               {:snapshots-by-ref {tref [snap2 snap1]}
+                :snapshot-by-ref  {tref {:snapshot-id 9223372036854775000}}})
+        out   (views/snapshots-view cat tref)]
+    (is (= tref (:table-ref out)))
+    (testing "current-snapshot-id stringified for wire (JS loses precision past 2^53)"
+      (is (= "9223372036854775000" (:current-snapshot-id out))))
+    (testing "list order preserved newest-first"
+      (is (= ["9223372036854775000" "1"]
+             (mapv :snapshot-id (:snapshots out)))))
+    (testing "parent ids also stringified, nil pass-through"
+      (is (= ["1" nil] (mapv :parent-id (:snapshots out)))))
+    (testing "summary map travels through verbatim"
+      (is (= {"engine-name"      "kafka-connect"
+              "added-data-files" "12"
+              "added-records"    "1200"}
+             (-> out :snapshots second :summary))))))
+
+(deftest snapshots-view-handles-empty-table
+  (let [cat (td/static-catalog {})]
+    (is (= {:table-ref tref :current-snapshot-id nil :snapshots []}
+           (views/snapshots-view cat tref)))))

@@ -126,3 +126,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .spark-label{width:140px;color:#c9d1d9}
 .spark-svg{flex:1;height:30px}
 .spark-cur{font-family:'SFMono-Regular',Consolas,monospace;color:#8b949e;width:80px;text-align:right;font-size:11px}
+
+/* Snapshots tab (issue #86 / mockup line 556) -- per-operation
+   color-coded dot. Row click highlights the selected snapshot
+   so the stat-card below ties back to the picked row. */
+.snapshot-row-op{display:inline-flex;align-items:center;gap:4px}
+.op-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.op-append{background:#3fb950}
+.op-overwrite{background:#d29922}
+.op-delete{background:#f85149}
+.op-replace{background:#a371f7}
+.snapshot-row{cursor:pointer}
+.snapshot-row.selected td{background:#1c2128}

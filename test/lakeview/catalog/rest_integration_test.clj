@@ -145,6 +145,13 @@
                      {:id 2 :name "payload" :type "string"
                       :required? false :doc ""}]
                     (:fields s)))))
+
+         (testing "list-snapshots is [] for an unwritten table (issue #86)"
+           (is (= [] (catalog/list-snapshots
+                      adapter
+                      {:catalog "rest-fixture"
+                       :schema  (first ns-segments)
+                       :table   table-name}))))
          (finally
            (try (.dropTable rest-cat tid true) (catch Exception _))
            (try (.dropNamespace rest-cat ns-obj) (catch Exception _))

@@ -445,12 +445,16 @@
   "Build a Closeable wrapper around a static-catalog double so the
    schema-handler's `(.close adapter)` works."
   ([schema-payload]
-   (closeable-static-catalog schema-payload nil))
+   (closeable-static-catalog schema-payload nil nil nil))
   ([schema-payload schema-json]
+   (closeable-static-catalog schema-payload schema-json nil nil))
+  ([schema-payload schema-json snapshots current-snap]
   (let [inner (td/static-catalog
                {:id                 "iceberg-rest"
                 :schema-by-ref      {demo-customers-tref schema-payload}
-                :schema-json-by-ref {demo-customers-tref schema-json}})]
+                :schema-json-by-ref {demo-customers-tref schema-json}
+                :snapshots-by-ref   {demo-customers-tref (or snapshots [])}
+                :snapshot-by-ref    {demo-customers-tref current-snap}})]
     (reify
       catalog/CatalogAdapter
       (catalog-id [_] (catalog/catalog-id inner))
@@ -460,6 +464,7 @@
       (load-table-metadata [_ tref] (catalog/load-table-metadata inner tref))
       (load-table-schema [_ tref] (catalog/load-table-schema inner tref))
       (load-table-schema-json [_ tref] (catalog/load-table-schema-json inner tref))
+      (list-snapshots [_ tref] (catalog/list-snapshots inner tref))
       java.io.Closeable
       (close [_] nil)))))
 
@@ -537,6 +542,73 @@
         (let [r (h {:request-method :get
                     :uri "/api/v1/catalogs/missing/tables/demo.customers/schema/full"})]
           (is (= 404 (:status r))))))))
+
+(deftest ^:unit snapshots-endpoint-shape
+  ;; Issue #86: /snapshots returns the table's snapshot list (newest
+  ;; first) sourced from the catalog adapter (Iceberg SDK), with the
+  ;; Iceberg summary map travelling through verbatim so the UI's
+  ;; click-to-detail stat-card can render without re-fetching.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        snaps       [{:snapshot-id 2 :parent-id 1
+                      :committed-at-ms 2000 :operation "overwrite"
+                      :schema-id 1
+                      :summary {"engine-name" "trino"
+                                "added-data-files" "3"}
+                      :current? true}
+                     {:snapshot-id 1 :parent-id nil
+                      :committed-at-ms 1000 :operation "append"
+                      :schema-id 0
+                      :summary {"engine-name" "kafka-connect"
+                                "added-data-files" "12"
+                                "added-records" "1200"}
+                      :current? false}]
+        adapter     (closeable-static-catalog nil nil snaps {:snapshot-id 2})
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/snapshots"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (is (= demo-customers-tref (:table-ref body)))
+          (is (= "2" (:current-snapshot-id body)))
+          (is (= 2 (count (:snapshots body))))
+          (let [s0 (first (:snapshots body))]
+            (is (= "2"         (:snapshot-id s0)))
+            (is (= "overwrite" (:operation s0)))
+            (is (true?  (:current? s0)))
+            (is (= {:engine-name "trino" :added-data-files "3"}
+                   (:summary s0))
+                "summary keys round-trip through JSON as keywords"))
+          (let [s1 (second (:snapshots body))]
+            (is (= "1" (:snapshot-id s1)))
+            (is (nil? (:parent-id s1))
+                "parent-id null for the first snapshot")
+            (is (false? (:current? s1)))))))))
+
+(deftest ^:unit snapshots-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] nil)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/snapshots"})]
+          (is (= 404 (:status r))))))))
+
+(deftest ^:unit snapshots-endpoint-502-when-adapter-fails
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        h           (api/handler
+                     {:datasource stub :auth {}
+                      :catalog-opener (fn [_] (throw (ex-info "boom" {})))})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/snapshots"})]
+          (is (= 502 (:status r))))))))
 
 (deftest ^:unit schema-endpoint-502-when-catalog-open-fails
   ;; If the Iceberg SDK throws while opening or loading the table
@@ -679,7 +751,25 @@
       ;; init reads the hash and activates the matching tab. Without
       ;; this every refresh sends the user back to Health.
       (is (.contains body "location.hash")
-          "tab click + init must read/write location.hash"))))
+          "tab click + init must read/write location.hash"))
+
+    (testing "Snapshots tab is wired live (issue #86)"
+      ;; Replaces the per-snapshot placeholder card with a live table
+      ;; sourced from /snapshots; clicking a row drops the Iceberg
+      ;; summary properties into the stat-card below.
+      (doseq [marker ["id=\"tab-snapshots\""
+                      "id=\"snapshots-head\""
+                      "id=\"snapshots-rows\""
+                      "id=\"snapshot-detail-card\""
+                      "id=\"snapshot-detail-body\""
+                      "/snapshots"
+                      "function loadSnapshots"
+                      "snapshot-row-op"
+                      "op-append"]]
+        (is (.contains body marker)
+            (str "missing snapshots marker: " marker)))
+      (is (not (.contains body "Per-snapshot detail (operation, files added/deleted, engine) ships in a follow-up"))
+          "placeholder card removed from #tab-snapshots"))))
 
 (deftest ^:unit serves-mockup-stylesheet
   (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
@@ -711,4 +801,13 @@
             (str "missing storage rule: " klass))))
     (testing "schema type-pill class is served (issue #81)"
       (is (.contains css ".type-pill")
-          "Schema tab's type-pill chip rule must be in the stylesheet"))))
+          "Schema tab's type-pill chip rule must be in the stylesheet"))
+    (testing "snapshot op-dot classes are served (issue #86)"
+      (doseq [klass [".snapshot-row-op"
+                     ".op-dot"
+                     ".op-append"
+                     ".op-overwrite"
+                     ".op-delete"
+                     ".op-replace"]]
+        (is (.contains css klass)
+            (str "missing snapshot rule: " klass))))))

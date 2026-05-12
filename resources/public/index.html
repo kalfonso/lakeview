@@ -244,7 +244,36 @@
         </div>
       </div>
       <div id="tab-snapshots" class="panel">
-        <div class="placeholder-card">Per-snapshot detail (operation, files added/deleted, engine) ships in a follow-up.</div>
+        <!-- Snapshots tab (issue #86 / mockup line 556). Loaded
+             through the catalog adapter (Iceberg Java SDK). Click a
+             row to populate the stat-card below with the snapshot's
+             Iceberg summary map (engine, files added, etc.). -->
+        <div class="table-wrap">
+          <div class="section-head">
+            <span class="section-head-title" id="snapshots-head">- snapshots</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>snapshot id</th>
+                <th>operation</th>
+                <th class="num">added files</th>
+                <th class="num">deleted files</th>
+                <th class="num">added records</th>
+                <th>committed at</th>
+                <th>parent</th>
+              </tr>
+            </thead>
+            <tbody id="snapshots-rows"></tbody>
+          </table>
+        </div>
+        <div id="snapshot-detail-card" class="stat-card" style="margin-top:12px">
+          <div class="stat-label" id="snapshot-detail-title">snapshot summary</div>
+          <div id="snapshot-detail-body"
+               style="font-size:12px;color:#8b949e;font-family:'SFMono-Regular',Consolas,monospace">
+            Click a snapshot above to view its Iceberg summary properties.
+          </div>
+        </div>
       </div>
 
     </div>
@@ -754,6 +783,117 @@
     if (ev.target.id === 'schema-json-modal') closeSchemaJsonModal();
   });
 
+  // ---- Snapshots tab (issue #86) ----------------------------------------
+
+  let snapshotsList = [];
+
+  function opClass(op) {
+    switch ((op || '').toLowerCase()) {
+      case 'append':    return 'op-append';
+      case 'overwrite': return 'op-overwrite';
+      case 'delete':    return 'op-delete';
+      case 'replace':   return 'op-replace';
+      default:          return 'op-dot';
+    }
+  }
+
+  function fmtTs(ms) {
+    if (ms == null) return '';
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+           ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function pickSummary(summary, key) {
+    if (!summary) return null;
+    // The API returns the Iceberg summary map with keys converted to
+    // Clojure keywords on the server, which round-trip through JSON
+    // back into the original Iceberg `kebab-case` names. Match either
+    // form so the renderer survives if the encoding changes.
+    return summary[key] != null ? summary[key]
+         : summary[key.replace(/-/g, '_')];
+  }
+
+  function snapshotRowHtml(s, idx) {
+    const cur = s['current?'] || s.current;
+    const idCellColor = cur ? 'color:#10b981' : '';
+    const badge = cur
+      ? ' <span class="badge badge-green" style="font-size:10px;padding:1px 5px">current</span>'
+      : '';
+    const op   = escapeHtml(s.operation || '-');
+    // Missing keys mean "zero of that thing happened in this commit"
+    // (e.g. an append has no deleted-data-files entry). Show 0 instead
+    // of "-" so the rows line up with the mockup.
+    const added   = pickSummary(s.summary, 'added-data-files')   || 0;
+    const deleted = pickSummary(s.summary, 'deleted-data-files') || 0;
+    const records = pickSummary(s.summary, 'added-records')      || 0;
+    const fmtNum = (v) => fmt.format(Number(v));
+    return '<tr class="snapshot-row" data-idx="' + idx + '">' +
+      '<td class="mono" style="' + idCellColor + '">' + escapeHtml(String(s['snapshot-id'])) + badge + '</td>' +
+      '<td><span class="snapshot-row-op"><span class="op-dot ' + opClass(s.operation) + '"></span>' + op + '</span></td>' +
+      '<td class="num">' + fmtNum(added) + '</td>' +
+      '<td class="num">' + fmtNum(deleted) + '</td>' +
+      '<td class="num">' + fmtNum(records) + '</td>' +
+      '<td class="mono">' + escapeHtml(fmtTs(s['committed-at-ms'])) + '</td>' +
+      '<td class="mono">' + (s['parent-id'] == null ? '-' : escapeHtml(String(s['parent-id']))) + '</td>' +
+    '</tr>';
+  }
+
+  function renderSnapshots(view) {
+    snapshotsList = view.snapshots || [];
+    const head = document.getElementById('snapshots-head');
+    const cur  = view['current-snapshot-id'];
+    head.textContent = snapshotsList.length +
+      ' snapshot' + (snapshotsList.length === 1 ? '' : 's') +
+      (cur != null ? ' - current: ' + cur : '');
+    document.getElementById('snapshots-rows').innerHTML =
+      snapshotsList.map(snapshotRowHtml).join('');
+  }
+
+  function renderSnapshotDetail(s) {
+    const title = document.getElementById('snapshot-detail-title');
+    const body  = document.getElementById('snapshot-detail-body');
+    title.textContent = 'snapshot ' + s['snapshot-id'] + ' - ' + (s.operation || '');
+    const entries = Object.entries(s.summary || {});
+    if (entries.length === 0) {
+      body.innerHTML = '<span style="color:#484f58">no summary properties</span>';
+      return;
+    }
+    body.innerHTML = '<table style="font-size:11px;border-collapse:collapse;width:100%">' +
+      entries.map(([k, v]) =>
+        '<tr><td style="padding:2px 12px 2px 0;color:#6e7681;white-space:nowrap">' +
+          escapeHtml(String(k).replace(/_/g, '-')) +
+        '</td><td style="padding:2px 0;color:#c9d1d9">' +
+          escapeHtml(String(v)) +
+        '</td></tr>'
+      ).join('') + '</table>';
+  }
+
+  document.getElementById('snapshots-rows').addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr.snapshot-row');
+    if (!tr) return;
+    const idx = parseInt(tr.dataset.idx, 10);
+    if (Number.isNaN(idx) || !snapshotsList[idx]) return;
+    document.querySelectorAll('#snapshots-rows .snapshot-row.selected')
+            .forEach((r) => r.classList.remove('selected'));
+    tr.classList.add('selected');
+    renderSnapshotDetail(snapshotsList[idx]);
+  });
+
+  async function loadSnapshots() {
+    const url = '/api/v1/catalogs/' + encodeURIComponent(TARGET.catalog) +
+                '/tables/' + encodeURIComponent(TARGET.schema) +
+                '.' + encodeURIComponent(TARGET.table) + '/snapshots';
+    try {
+      const headers = {'Accept': 'application/json'};
+      if (TARGET.token) headers['Authorization'] = 'Bearer ' + TARGET.token;
+      const r = await fetch(url, {headers});
+      if (!r.ok) return;
+      renderSnapshots(await r.json());
+    } catch (_e) { /* next tick covers transient failures */ }
+  }
+
   // ---- fetcher with in-flight dedup + visibility gating (#69) -----------
 
   let inFlight = false;
@@ -790,6 +930,7 @@
       loadTrend();
       loadStorage();
       loadSchema();
+      loadSnapshots();
     } catch (e) {
       showBanner('network error: ' + e.message, 'error');
     } finally {
