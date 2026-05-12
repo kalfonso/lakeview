@@ -255,3 +255,29 @@
   (let [cat (td/static-catalog {})]
     (is (= {:table-ref tref :current-snapshot-id nil :snapshots []}
            (views/snapshots-view cat tref)))))
+
+(deftest namespaces-view-projects-flat-tree
+  ;; Issue #87: the sidebar tree fetches a catalog's namespaces and the
+  ;; tables under each, single-level only (hierarchical namespaces are
+  ;; a separate feature). Order in the response is the order returned
+  ;; by the adapter so an operator's sort preference (e.g. Glue's
+  ;; catalog-side ordering) is respected.
+  (let [ns-demo  ["demo"]
+        ns-prod  ["prod"]
+        tref-c   {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+        tref-o   {:catalog "iceberg-rest" :schema "demo" :table "orders"}
+        tref-pa  {:catalog "iceberg-rest" :schema "prod" :table "audits"}
+        cat      (td/static-catalog
+                  {:id           "iceberg-rest"
+                   :namespaces   [ns-demo ns-prod]
+                   :tables-by-ns {ns-demo [tref-c tref-o]
+                                  ns-prod [tref-pa]}})]
+    (is (= {:catalog "iceberg-rest"
+            :namespaces [{:name "demo" :tables ["customers" "orders"]}
+                         {:name "prod" :tables ["audits"]}]}
+           (views/namespaces-view cat)))))
+
+(deftest namespaces-view-empty-catalog
+  (let [cat (td/static-catalog {:id "empty"})]
+    (is (= {:catalog "empty" :namespaces []}
+           (views/namespaces-view cat)))))

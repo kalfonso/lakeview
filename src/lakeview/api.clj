@@ -493,6 +493,33 @@
                           :detail (.getMessage e)
                           :instance (:uri req)})))))))))
 
+(defn- namespaces-handler
+  "Return the catalog's namespace/table tree (issue #87): one entry per
+   namespace with its table names. Single-level only; hierarchical
+   namespaces are a follow-up."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id]} :path-params :as req}]
+      (let [cat (find-catalog datasource catalog-id)]
+        (cond
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (try
+            (let [^Closeable adapter (open cat)]
+              (try
+                (json-response (assoc (views/namespaces-view adapter)
+                                      :catalog (:name cat)))
+                (finally (.close adapter))))
+            (catch Exception e
+              (log/warnf e "namespaces-handler: failed for %s" (:name cat))
+              (problem {:status 502 :title "Catalog unavailable"
+                        :detail (.getMessage e)
+                        :instance (:uri req)}))))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -519,6 +546,13 @@
     ["/" {:get (index-handler deps)}]
     ["/api/v1" {:middleware [[wrap-bearer-token auth]]}
      ["/catalogs" {:get (list-catalogs-handler {::datasource datasource})}]
+     ;; /catalogs/{cid}/namespaces returns the sidebar tree: each
+     ;; namespace + the tables under it. Live read through the catalog
+     ;; adapter (Iceberg SDK), so newly-created tables show up without
+     ;; waiting for a scanner pass. Issue #87.
+     ["/catalogs/:catalog-id/namespaces"
+      {:get (namespaces-handler {::datasource     datasource
+                                 ::catalog-opener catalog-opener})}]
      ;; Reitit does not support multi-param segments separated by a
      ;; literal `.` (it would treat `:schema.:table` as a single param
      ;; named "schema.table"). Per docs/API.md §1.7 the wire form is
