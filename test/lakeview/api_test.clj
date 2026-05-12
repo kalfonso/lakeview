@@ -661,6 +661,19 @@
         (is (.contains body marker)
             (str "missing schema-json marker: " marker))))
 
+    (testing "schema renderer HTML-escapes user-controlled values"
+      ;; Without escaping, `struct<topic string, ...>` would be parsed
+      ;; as HTML and the type cell would collapse to just "struct".
+      ;; Pin both the helper definition and its application on f.type.
+      (is (.contains body "function escapeHtml(s)")
+          "escapeHtml helper must be defined")
+      (is (.contains body "escapeHtml(f.type")
+          "f.type must go through escapeHtml before being injected")
+      (is (.contains body "escapeHtml(f.name")
+          "f.name must go through escapeHtml")
+      (is (.contains body "escapeHtml(f.doc")
+          "f.doc must go through escapeHtml"))
+
     (testing "active tab survives page refresh via location.hash (issue #79 fix)"
       ;; Click handlers write `location.hash = tab.dataset.tab`;
       ;; init reads the hash and activates the matching tab. Without

@@ -263,6 +263,16 @@
 
   const fmt = new Intl.NumberFormat('en-US');
 
+  // HTML-escape any value before splicing it into an innerHTML string.
+  // Without this the Schema tab renders only "struct" for
+  // `struct<topic string, ...>` because the browser parses the `<`
+  // as the start of an HTML tag.
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+  }
+
   const DEFAULT_REFRESH_MS = 30000;
   const MIN_REFRESH_MS     = 5000;
 
@@ -659,13 +669,13 @@
       : fields;
     document.getElementById('schema-rows').innerHTML = filtered.map(f =>
       '<tr>' +
-        '<td class="num mono">' + (f.id == null ? '-' : f.id) + '</td>' +
-        '<td style="color:#e6edf3;font-weight:500">' + (f.name || '-') + '</td>' +
-        '<td><span class="type-pill">' + (f.type || '-') + '</span></td>' +
+        '<td class="num mono">' + (f.id == null ? '-' : escapeHtml(f.id)) + '</td>' +
+        '<td style="color:#e6edf3;font-weight:500">' + escapeHtml(f.name || '-') + '</td>' +
+        '<td><span class="type-pill">' + escapeHtml(f.type || '-') + '</span></td>' +
         '<td>' + (f['required?']
           ? '<span class="badge badge-amber" style="font-size:10px">required</span>'
           : '<span style="color:#484f58;font-size:11px">optional</span>') + '</td>' +
-        '<td style="color:#6e7681">' + (f.doc || '') + '</td>' +
+        '<td style="color:#6e7681">' + escapeHtml(f.doc || '') + '</td>' +
       '</tr>'
     ).join('');
   }
