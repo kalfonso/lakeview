@@ -16,6 +16,7 @@
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [reitit.ring :as ring]
+            [lakeview.catalog :as catalog]
             [lakeview.catalog.glue :as glue]
             [lakeview.catalog.rest :as rest-catalog]
             [lakeview.json :as ljson]
@@ -419,6 +420,44 @@
                           :detail (.getMessage e)
                           :instance (:uri req)})))))))))
 
+(defn- schema-full-handler
+  "Return the full Iceberg-native JSON schema for the table. Backs the
+   Schema tab's \"View JSON\" popup. The body is the raw string from
+   `SchemaParser.toJson` so the recursive shape and stable ids match
+   the on-disk metadata.json byte-for-byte."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
+
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (try
+            (let [^Closeable adapter (open cat)]
+              (try
+                (let [tref {:catalog (:name cat) :schema schema :table table}
+                      js   (catalog/load-table-schema-json adapter tref)]
+                  {:status 200
+                   :headers {"Content-Type" "application/json; charset=utf-8"}
+                   :body    js})
+                (finally (.close adapter))))
+            (catch Exception e
+              (log/warnf e "schema-full-handler: failed to load %s.%s.%s"
+                         (:name cat) schema table)
+              (problem {:status 502 :title "Catalog unavailable"
+                        :detail (.getMessage e)
+                        :instance (:uri req)}))))))))
+
 (defn- healthz-handler [_deps]
   (fn [_req] (json-response {:status "ok"})))
 
@@ -465,7 +504,13 @@
      ;; types come straight from the Iceberg metadata.json. Issue #81.
      ["/catalogs/:catalog-id/tables/:table-ident/schema"
       {:get (schema-handler {::datasource     datasource
-                             ::catalog-opener catalog-opener})}]]]
+                             ::catalog-opener catalog-opener})}]
+     ;; /schema/full returns the Iceberg-native JSON schema with the
+     ;; complete recursive shape (every stable id, every nested field).
+     ;; Backs the Schema tab's "View JSON" popup.
+     ["/catalogs/:catalog-id/tables/:table-ident/schema/full"
+      {:get (schema-full-handler {::datasource     datasource
+                                  ::catalog-opener catalog-opener})}]]]
    {}))
 
 (defn handler

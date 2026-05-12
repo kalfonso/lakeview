@@ -32,12 +32,16 @@
     "Return the table's current Iceberg schema as
      {:schema-id N
       :fields    [{:id N :name S :type S :required? bool :doc S} ...]}.
-     `:type` is an Iceberg-native string: primitives via the Iceberg
-     type's own `.toString()` (`string`, `binary`, `int`, `long`,
-     `timestamptz`, ...) and nested types formatted inline
-     (`struct<name type, ...>`, `list<T>`, `map<K, V>`). Used by the
-     Schema tab (PRD view 5 current state) so the UI does not depend on
-     a query engine's vocabulary."))
+     `:type` is rendered one level deep: a struct field expands as
+     `struct<name type, ...>` with each child shown compactly (nested
+     structs collapse to `struct`, lists to `list`, maps to `map`).
+     The full recursive shape is available via `load-table-schema-json`.")
+  (load-table-schema-json [this table-ref]
+    "Return the table's current Iceberg schema as the Iceberg-native
+     JSON string (`org.apache.iceberg.SchemaParser/toJson`). Backs the
+     Schema tab's \"View JSON\" popup and the `/schema/full` endpoint
+     so operators can see the full recursive shape (every stable id,
+     every nested field) on demand."))
 
 (defn table-ref?
   "Predicate: is `x` a well-formed table reference?"

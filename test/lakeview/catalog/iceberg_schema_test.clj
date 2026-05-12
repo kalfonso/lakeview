@@ -48,7 +48,12 @@
     (is (= "struct<topic string, partition int, offset long, ts timestamptz>"
            (:type f)))))
 
-(deftest renders-nested-struct-inside-struct
+(deftest renders-nested-struct-as-bare-keyword
+  ;; The Schema tab renders one level deep: a struct field shows its
+  ;; immediate children with each child's compact type. If a child is
+  ;; itself a struct/list/map, it collapses to a bare keyword instead
+  ;; of recursing -- operators get the full nested shape via the
+  ;; separate full-JSON popup, not by overflowing the type column.
   (let [address (struct-of [(nf 31 "street" (Types$StringType/get))
                             (nf 32 "zip"    (Types$StringType/get))])
         outer   (struct-of [(nf 21 "customer_id" (Types$LongType/get))
@@ -57,8 +62,24 @@
                  (into-array Types$NestedField
                              [(nf 1 "value" outer)]))
         f       (-> (ice/schema->map schema 0) :fields first)]
-    (is (= "struct<customer_id long, address struct<street string, zip string>>"
-           (:type f)))))
+    (is (= "struct<customer_id long, address struct>"
+           (:type f))
+        "address collapses to bare `struct`; no nested street/zip leak")))
+
+(deftest renders-nested-list-and-map-as-bare-keywords
+  (let [outer  (struct-of
+                [(nf 11 "tags"
+                     (Types$ListType/ofOptional (int 200) (Types$StringType/get)))
+                 (nf 12 "labels"
+                     (Types$MapType/ofOptional (int 201) (int 202)
+                                               (Types$StringType/get)
+                                               (Types$LongType/get)))])
+        schema (Schema.
+                (into-array Types$NestedField
+                            [(nf 1 "meta" outer)]))
+        f      (-> (ice/schema->map schema 0) :fields first)]
+    (is (= "struct<tags list, labels map>" (:type f))
+        "list/map children also collapse to bare keywords inside a struct")))
 
 (deftest renders-list-and-map-types
   (let [schema (Schema.

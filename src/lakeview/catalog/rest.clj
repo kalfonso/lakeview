@@ -98,6 +98,11 @@
           table (.loadTable rest-catalog tid)]
       (ice/schema->map (.schema table) (.schemaId (.schema table)))))
 
+  (load-table-schema-json [_ table-ref]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable rest-catalog tid)]
+      (ice/schema->json (.schema table))))
+
   Closeable
   (close [_]
     (.close rest-catalog)))

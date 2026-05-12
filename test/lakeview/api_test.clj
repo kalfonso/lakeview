@@ -444,10 +444,13 @@
 (defn- closeable-static-catalog
   "Build a Closeable wrapper around a static-catalog double so the
    schema-handler's `(.close adapter)` works."
-  [schema-payload]
+  ([schema-payload]
+   (closeable-static-catalog schema-payload nil))
+  ([schema-payload schema-json]
   (let [inner (td/static-catalog
-               {:id            "iceberg-rest"
-                :schema-by-ref {demo-customers-tref schema-payload}})]
+               {:id                 "iceberg-rest"
+                :schema-by-ref      {demo-customers-tref schema-payload}
+                :schema-json-by-ref {demo-customers-tref schema-json}})]
     (reify
       catalog/CatalogAdapter
       (catalog-id [_] (catalog/catalog-id inner))
@@ -456,8 +459,9 @@
       (current-snapshot [_ tref] (catalog/current-snapshot inner tref))
       (load-table-metadata [_ tref] (catalog/load-table-metadata inner tref))
       (load-table-schema [_ tref] (catalog/load-table-schema inner tref))
+      (load-table-schema-json [_ tref] (catalog/load-table-schema-json inner tref))
       java.io.Closeable
-      (close [_] nil))))
+      (close [_] nil)))))
 
 (deftest ^:unit schema-endpoint-shape
   ;; docs/API.md §4.4 (issue #81 form). The handler resolves the catalog
@@ -504,6 +508,35 @@
           (is (= 404 (:status r)))
           (is (= "application/problem+json"
                  (get-in r [:headers "Content-Type"]))))))))
+
+(deftest ^:unit schema-full-endpoint-returns-iceberg-json
+  ;; /schema/full returns the Iceberg-native JSON (SchemaParser.toJson)
+  ;; verbatim so the UI popup can display the canonical recursive shape.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        json-body   "{\"type\":\"struct\",\"schema-id\":3,\"fields\":[{\"id\":1,\"name\":\"k\",\"required\":false,\"type\":\"string\"}]}"
+        adapter     (closeable-static-catalog nil json-body)
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/schema/full"})]
+          (is (= 200 (:status r)))
+          (is (= "application/json; charset=utf-8"
+                 (get-in r [:headers "Content-Type"])))
+          (is (= json-body (:body r))
+              "body is the raw SchemaParser.toJson output, not re-encoded"))))))
+
+(deftest ^:unit schema-full-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] nil)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/schema/full"})]
+          (is (= 404 (:status r))))))))
 
 (deftest ^:unit schema-endpoint-502-when-catalog-open-fails
   ;; If the Iceberg SDK throws while opening or loading the table
@@ -618,6 +651,15 @@
             (str "missing schema marker: " marker)))
       (is (not (.contains body "Schema evolution ships in slice 5"))
           "placeholder card removed from #tab-schema"))
+
+    (testing "Schema tab has View JSON popup wired to /schema/full"
+      (doseq [marker ["id=\"schema-view-json\""
+                      "id=\"schema-json-modal\""
+                      "id=\"schema-json-body\""
+                      "id=\"schema-json-close\""
+                      "/schema/full"]]
+        (is (.contains body marker)
+            (str "missing schema-json marker: " marker))))
 
     (testing "active tab survives page refresh via location.hash (issue #79 fix)"
       ;; Click handlers write `location.hash = tab.dataset.tab`;

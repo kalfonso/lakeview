@@ -191,15 +191,21 @@
       </div>
       <div id="tab-schema" class="panel">
         <!-- Schema tab (current state, issue #81 / mockup line 495).
-             Loaded through the catalog adapter (Iceberg Java SDK); the
-             # column carries Iceberg's stable column id, which survives
-             renames. PRD view 5 schema-evolution diff lives in a
-             separate (future) tab. -->
+             Loaded through the catalog adapter (Iceberg Java SDK).
+             Type column renders one level deep -- nested complex
+             types collapse to a bare keyword; the "View JSON" link
+             fetches /schema/full and pops the full recursive shape. -->
         <div class="table-wrap">
           <div class="section-head">
             <span class="section-head-title" id="schema-head">- fields</span>
-            <input class="search-box" id="schema-filter"
-                   placeholder="Filter fields..." />
+            <span style="margin-left:auto;display:flex;align-items:center;gap:10px">
+              <a id="schema-view-json" href="#"
+                 style="font-size:11px;color:#58a6ff;text-decoration:none;cursor:pointer">
+                View JSON
+              </a>
+              <input class="search-box" id="schema-filter"
+                     placeholder="Filter fields..." />
+            </span>
           </div>
           <table class="data-table">
             <thead>
@@ -213,6 +219,28 @@
             </thead>
             <tbody id="schema-rows"></tbody>
           </table>
+        </div>
+      </div>
+      <!-- Modal for the full Iceberg JSON schema. Hidden by default;
+           toggled open by the "View JSON" link above. -->
+      <div id="schema-json-modal"
+           style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);
+                  z-index:1000;align-items:center;justify-content:center;padding:24px">
+        <div style="background:#0d1117;border:1px solid #30363d;border-radius:6px;
+                    max-width:960px;width:100%;max-height:80vh;display:flex;
+                    flex-direction:column;overflow:hidden">
+          <div style="display:flex;align-items:center;padding:10px 14px;
+                      border-bottom:1px solid #21262d;background:#161b22">
+            <span style="font-size:11px;color:#6e7681;letter-spacing:0.06em;
+                         text-transform:uppercase">Full Iceberg schema (JSON)</span>
+            <a id="schema-json-close" href="#"
+               style="margin-left:auto;font-size:11px;color:#58a6ff;
+                      text-decoration:none;cursor:pointer">Close</a>
+          </div>
+          <pre id="schema-json-body"
+               style="margin:0;padding:14px 16px;overflow:auto;font-size:11px;
+                      color:#c9d1d9;font-family:'SFMono-Regular',Consolas,monospace;
+                      white-space:pre-wrap;word-break:break-word"></pre>
         </div>
       </div>
       <div id="tab-snapshots" class="panel">
@@ -663,9 +691,57 @@
   }
 
   // Filter is purely client-side over the last fetched response so
-  // typing does not re-hit Trino on every keystroke.
+  // typing does not re-hit the API on every keystroke.
   document.getElementById('schema-filter').addEventListener('input', () => {
     renderSchemaRows(schemaFields);
+  });
+
+  // "View JSON" popup: hit /schema/full and dump the body verbatim
+  // (it is already the Iceberg-native JSON from SchemaParser.toJson).
+  // The body is pretty-printed client-side so it lines up with the
+  // monospaced container.
+  async function openSchemaJsonModal() {
+    const modal = document.getElementById('schema-json-modal');
+    const body  = document.getElementById('schema-json-body');
+    body.textContent = 'loading...';
+    modal.style.display = 'flex';
+    const url = '/api/v1/catalogs/' + encodeURIComponent(TARGET.catalog) +
+                '/tables/' + encodeURIComponent(TARGET.schema) +
+                '.' + encodeURIComponent(TARGET.table) + '/schema/full';
+    try {
+      const headers = {'Accept': 'application/json'};
+      if (TARGET.token) headers['Authorization'] = 'Bearer ' + TARGET.token;
+      const r = await fetch(url, {headers});
+      const raw = await r.text();
+      if (!r.ok) {
+        body.textContent = 'error ' + r.status + ': ' + raw;
+        return;
+      }
+      try {
+        body.textContent = JSON.stringify(JSON.parse(raw), null, 2);
+      } catch (_e) {
+        body.textContent = raw;
+      }
+    } catch (e) {
+      body.textContent = 'network error: ' + e.message;
+    }
+  }
+
+  function closeSchemaJsonModal() {
+    document.getElementById('schema-json-modal').style.display = 'none';
+  }
+
+  document.getElementById('schema-view-json').addEventListener('click', (ev) => {
+    ev.preventDefault();
+    openSchemaJsonModal();
+  });
+  document.getElementById('schema-json-close').addEventListener('click', (ev) => {
+    ev.preventDefault();
+    closeSchemaJsonModal();
+  });
+  document.getElementById('schema-json-modal').addEventListener('click', (ev) => {
+    // Click outside the inner card closes the modal.
+    if (ev.target.id === 'schema-json-modal') closeSchemaJsonModal();
   });
 
   // ---- fetcher with in-flight dedup + visibility gating (#69) -----------

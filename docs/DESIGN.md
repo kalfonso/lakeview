@@ -266,6 +266,35 @@ Note: compression detection requires reading file footers (out of v1 scope). The
 
 Then resolve schema details via `loadTable` for full diff.
 
+#### Schema tab display contract (current state)
+
+The Schema tab loads the table through the catalog adapter (Iceberg Java
+library) rather than the query engine, so the field list and types come
+straight from `Table.schema()`. The rendering rule is **one level deep**:
+
+- Top-level field rows: `{:id :name :type :required? :doc}`. `:id` is
+  Iceberg's stable column id; it survives renames.
+- The `:type` string expands exactly one level:
+  - Primitive (`string`, `binary`, `int`, `long`, `timestamptz`, ...):
+    Iceberg's own `toString()`.
+  - Struct: `struct<name type, ...>` listing the immediate child fields
+    and each child's compact type.
+  - List: `list<elementType>`.
+  - Map: `map<keyType, valueType>`.
+- Inside a struct/list/map, any further nested complex type collapses to
+  a bare keyword (`struct`, `list`, `map`). The UI is a scannable
+  overview, not a recursive tree -- the goal is for `kafka_metadata`,
+  `archival_metadata`, and `value` to read at a glance as
+  `struct<field1 type1, ..., fieldn typen>` without dumping the whole
+  shape of every nested object inline.
+
+A "View JSON" link on the tab fetches the full Iceberg-native schema
+JSON (`SchemaParser.toJson(schema)`) via a separate endpoint and shows
+it in a modal popup. That path carries the complete recursive shape and
+every stable id, so operators auditing schema evolution or chasing a
+column id can still pull the canonical form on demand without crowding
+the default view.
+
 **Engine coverage note.** The reference SQL above runs as-written on
 engines that expose Spark-style metadata namespaces (Trino, Athena, Spark,
 Snowflake INFORMATION\_SCHEMA, Databricks SQL). v1 ships adapters for
