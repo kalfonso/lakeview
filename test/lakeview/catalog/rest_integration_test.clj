@@ -132,6 +132,19 @@
              (is (= 0 (:partition-spec-id m)))
              (is (= 0 (:sort-order-id m)))
              (is (map? (:properties m)))))
+
+         (testing "load-table-schema returns Iceberg-native field list"
+           (let [s (catalog/load-table-schema
+                    adapter
+                    {:catalog "rest-fixture"
+                     :schema  (first ns-segments)
+                     :table   table-name})]
+             (is (= 0 (:schema-id s)))
+             (is (= [{:id 1 :name "id"      :type "long"
+                      :required? true  :doc ""}
+                     {:id 2 :name "payload" :type "string"
+                      :required? false :doc ""}]
+                    (:fields s)))))
          (finally
            (try (.dropTable rest-cat tid true) (catch Exception _))
            (try (.dropNamespace rest-cat ns-obj) (catch Exception _))

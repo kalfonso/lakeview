@@ -86,9 +86,10 @@ fixture-trino:
 	$(CONTAINER_CMD) exec -it trino trino
 
 # ---------- LakeView UI end-to-end via docker-compose (issue #67) ----------
-# Brings up the full stack: Kafka cluster + Iceberg REST + Trino + Postgres
-# + LakeView (REST API + Health UI). After `ui-up` returns, open
-# http://localhost:8090/ to load the Health tab against the live fixture.
+# Brings up the FULL test fixture (Kafka, Schema Registry, ministack,
+# Iceberg REST, Trino, kafka-connect, lakeview-pg) plus the LakeView
+# container itself, then deploys the demo connectors so the Health,
+# Storage, and Schema tabs have something to render.
 #
 #   make ui-up                                    # full stack + UI
 #   make ui-up CONTAINER_CMD=podman               # under podman
@@ -97,7 +98,7 @@ fixture-trino:
 # demo.{customers,orders,shipments} via LAKEVIEW_BOOTSTRAP_PROFILE=fixture-rest.
 # Wait for /healthz, then seed snapshots so the Health tab has data.
 ui-up:
-	$(COMPOSE) up -d --build lakeview-pg iceberg-rest trino lakeview
+	$(COMPOSE) up -d --build
 	$(MAKE) ui-up-wait
 	$(FIXTURE)/scripts/deploy-connectors.sh
 	@echo
@@ -112,6 +113,7 @@ ui-up-wait:
 	done; \
 	echo " timed out"; exit 1
 
+# Symmetric: tear down everything `ui-up` brought up. Volumes are kept
+# (`make fixture-clean` is the destructive variant for a clean slate).
 ui-down:
-	$(COMPOSE) stop lakeview lakeview-pg
-	$(COMPOSE) rm -f lakeview lakeview-pg
+	$(COMPOSE) down

@@ -27,7 +27,21 @@
     "Return a map describing the table's full Iceberg metadata pointer:
      {:metadata-location :format-version :schema-id :partition-spec-id
       :sort-order-id :properties}. Used by the schema-evolution view (PRD
-     view 5) where metadata-view queries are insufficient."))
+     view 5) where metadata-view queries are insufficient.")
+  (load-table-schema [this table-ref]
+    "Return the table's current Iceberg schema as
+     {:schema-id N
+      :fields    [{:id N :name S :type S :required? bool :doc S} ...]}.
+     `:type` is rendered one level deep: a struct field expands as
+     `struct<name type, ...>` with each child shown compactly (nested
+     structs collapse to `struct`, lists to `list`, maps to `map`).
+     The full recursive shape is available via `load-table-schema-json`.")
+  (load-table-schema-json [this table-ref]
+    "Return the table's current Iceberg schema as the Iceberg-native
+     JSON string (`org.apache.iceberg.SchemaParser/toJson`). Backs the
+     Schema tab's \"View JSON\" popup and the `/schema/full` endpoint
+     so operators can see the full recursive shape (every stable id,
+     every nested field) on demand."))
 
 (defn table-ref?
   "Predicate: is `x` a well-formed table reference?"

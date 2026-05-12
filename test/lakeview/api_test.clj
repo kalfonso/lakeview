@@ -5,6 +5,7 @@
    canned rows."
   (:require [clojure.test :refer [deftest is testing]]
             [lakeview.api :as api]
+            [lakeview.catalog :as catalog]
             [lakeview.json :as ljson]
             [lakeview.test-doubles :as td]))
 
@@ -437,37 +438,60 @@
 
 ;; ----- Schema tab (#81) -----------------------------------------------
 
-(def ^:private schema-engine
-  "Scripted engine for the Schema tab tests. The needle matches the
-   Trino information_schema.columns query."
-  (td/scripted-engine
-   [["information_schema.columns"
-     [{:ordinal_position 1 :column_name "order_id" :data_type "bigint"
-       :is_nullable "NO" :comment "Primary key"}
-      {:ordinal_position 2 :column_name "status" :data_type "varchar"
-       :is_nullable "YES" :comment ""}]]]))
+(def ^:private demo-customers-tref
+  {:catalog "iceberg-rest" :schema "demo" :table "customers"})
+
+(defn- closeable-static-catalog
+  "Build a Closeable wrapper around a static-catalog double so the
+   schema-handler's `(.close adapter)` works."
+  ([schema-payload]
+   (closeable-static-catalog schema-payload nil))
+  ([schema-payload schema-json]
+  (let [inner (td/static-catalog
+               {:id                 "iceberg-rest"
+                :schema-by-ref      {demo-customers-tref schema-payload}
+                :schema-json-by-ref {demo-customers-tref schema-json}})]
+    (reify
+      catalog/CatalogAdapter
+      (catalog-id [_] (catalog/catalog-id inner))
+      (list-namespaces [_] (catalog/list-namespaces inner))
+      (list-tables [_ ns] (catalog/list-tables inner ns))
+      (current-snapshot [_ tref] (catalog/current-snapshot inner tref))
+      (load-table-metadata [_ tref] (catalog/load-table-metadata inner tref))
+      (load-table-schema [_ tref] (catalog/load-table-schema inner tref))
+      (load-table-schema-json [_ tref] (catalog/load-table-schema-json inner tref))
+      java.io.Closeable
+      (close [_] nil)))))
 
 (deftest ^:unit schema-endpoint-shape
-  ;; docs/API.md §4.4 (issue #81 form). Resolves the catalog, calls
-  ;; views/current-schema-view through the live engine.
+  ;; docs/API.md §4.4 (issue #81 form). The handler resolves the catalog
+  ;; row, opens an Iceberg-Java-SDK-backed adapter via the injected
+  ;; catalog-opener, and renders the schema in Iceberg-native vocabulary.
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
-        stub (stub-ds {#"FROM catalogs" catalog-row})
-        h    (api/handler {:datasource stub :auth {} :engine schema-engine})]
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        adapter     (closeable-static-catalog
+                     {:schema-id 3
+                      :fields [{:id 1 :name "order_id" :type "long"
+                                :required? true :doc "Primary key"}
+                               {:id 2 :name "status"   :type "string"
+                                :required? false :doc ""}]})
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_cat] adapter)})]
     (with-stub stub
       (fn []
         (let [r    (h {:request-method :get
                        :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/schema"})
               body (ljson/read (:body r))]
           (is (= 200 (:status r)) (str "body=" (:body r)))
-          (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
-                 (:table-ref body)))
+          (is (= demo-customers-tref (:table-ref body)))
+          (is (= 3 (:schema-id body)))
           (testing "fields list carries the projected shape"
             (let [fs (:fields body)]
               (is (= 2 (count fs)))
               (let [f1 (first fs)]
-                (is (= 1 (:ordinal f1)))
+                (is (= 1 (:id f1)))
                 (is (= "order_id" (:name f1)))
-                (is (= "bigint"   (:type f1)))
+                (is (= "long"     (:type f1)))
                 (is (true?  (:required? f1)))
                 (is (= "Primary key" (:doc f1))))
               (testing "nullable column reports required? false"
@@ -475,7 +499,8 @@
 
 (deftest ^:unit schema-endpoint-404-when-catalog-missing
   (let [stub (stub-ds {#"FROM catalogs" nil})
-        h    (api/handler {:datasource stub :auth {} :engine schema-engine})]
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] nil)})]
     (with-stub stub
       (fn []
         (let [r (h {:request-method :get
@@ -484,15 +509,49 @@
           (is (= "application/problem+json"
                  (get-in r [:headers "Content-Type"]))))))))
 
-(deftest ^:unit schema-endpoint-503-when-engine-absent
+(deftest ^:unit schema-full-endpoint-returns-iceberg-json
+  ;; /schema/full returns the Iceberg-native JSON (SchemaParser.toJson)
+  ;; verbatim so the UI popup can display the canonical recursive shape.
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
-        stub (stub-ds {#"FROM catalogs" catalog-row})
-        h    (api/handler {:datasource stub :auth {} :engine nil})]
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        json-body   "{\"type\":\"struct\",\"schema-id\":3,\"fields\":[{\"id\":1,\"name\":\"k\",\"required\":false,\"type\":\"string\"}]}"
+        adapter     (closeable-static-catalog nil json-body)
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/schema/full"})]
+          (is (= 200 (:status r)))
+          (is (= "application/json; charset=utf-8"
+                 (get-in r [:headers "Content-Type"])))
+          (is (= json-body (:body r))
+              "body is the raw SchemaParser.toJson output, not re-encoded"))))))
+
+(deftest ^:unit schema-full-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] nil)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/schema/full"})]
+          (is (= 404 (:status r))))))))
+
+(deftest ^:unit schema-endpoint-502-when-catalog-open-fails
+  ;; If the Iceberg SDK throws while opening or loading the table
+  ;; (network blip, missing warehouse, bad creds), surface a 502 with
+  ;; a problem+json body rather than a 500/stack.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        h           (api/handler
+                     {:datasource stub :auth {}
+                      :catalog-opener (fn [_] (throw (ex-info "boom" {})))})]
     (with-stub stub
       (fn []
         (let [r (h {:request-method :get
                     :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/schema"})]
-          (is (= 503 (:status r)))
+          (is (= 502 (:status r)))
           (is (= "application/problem+json"
                  (get-in r [:headers "Content-Type"]))))))))
 
@@ -592,6 +651,28 @@
             (str "missing schema marker: " marker)))
       (is (not (.contains body "Schema evolution ships in slice 5"))
           "placeholder card removed from #tab-schema"))
+
+    (testing "Schema tab has View JSON popup wired to /schema/full"
+      (doseq [marker ["id=\"schema-view-json\""
+                      "id=\"schema-json-modal\""
+                      "id=\"schema-json-body\""
+                      "id=\"schema-json-close\""
+                      "/schema/full"]]
+        (is (.contains body marker)
+            (str "missing schema-json marker: " marker))))
+
+    (testing "schema renderer HTML-escapes user-controlled values"
+      ;; Without escaping, `struct<topic string, ...>` would be parsed
+      ;; as HTML and the type cell would collapse to just "struct".
+      ;; Pin both the helper definition and its application on f.type.
+      (is (.contains body "function escapeHtml(s)")
+          "escapeHtml helper must be defined")
+      (is (.contains body "escapeHtml(f.type")
+          "f.type must go through escapeHtml before being injected")
+      (is (.contains body "escapeHtml(f.name")
+          "f.name must go through escapeHtml")
+      (is (.contains body "escapeHtml(f.doc")
+          "f.doc must go through escapeHtml"))
 
     (testing "active tab survives page refresh via location.hash (issue #79 fix)"
       ;; Click handlers write `location.hash = tab.dataset.tab`;

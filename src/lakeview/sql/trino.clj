@@ -140,29 +140,6 @@
   ^String [^String s]
   (.replace s "'" "''"))
 
-(defn current-schema-sql
-  "Current schema field list from Trino's `information_schema.columns`.
-
-   Returns one row per column with ordinal position, name, data type,
-   nullability, and comment. Used by the Schema tab (issue #81 / PRD
-   schema-evolution slice's current-state component).
-
-   `table-ref.catalog` is the Trino-side catalog id (recovered by the
-   API handler from `catalogs.config['trino_catalog']`). `information_
-   schema` lives at the catalog root in Trino so the qualified name is
-   `<catalog>.information_schema.columns`."
-  [{:keys [catalog schema table] :as table-ref}]
-  (when (some nil? [catalog schema table])
-    (throw (ex-info "catalog, schema, table are required"
-                    {:table-ref table-ref})))
-  (str
-   "SELECT ordinal_position, column_name, data_type, is_nullable,\n"
-   "  COALESCE(comment, '') AS comment\n"
-   "FROM \"" (escape-ident catalog) "\".information_schema.columns\n"
-   "WHERE table_schema = '" (escape-literal schema) "'\n"
-   "  AND table_name = '"   (escape-literal table)  "'\n"
-   "ORDER BY ordinal_position"))
-
 (defn file-format-sql
   "File-format breakdown for the current snapshot's data files. PRD
    storage view 3 calls out file-format breakdown as a v1 deliverable;

@@ -47,12 +47,24 @@
   (UUID/fromString "00000000-0000-0000-0000-000000000001"))
 
 (defn- fixture-rest-bootstrap
-  "Bootstrap config for the iceberg-rest fixture (issue #67)."
+  "Bootstrap config for the iceberg-rest fixture (issue #67).
+
+   The `:config` keys are persisted on `catalogs.config` (JSONB) and
+   fed verbatim to `lakeview.catalog.rest/open` when the Schema tab
+   needs to load a table through the Iceberg Java SDK. S3 wiring is
+   what the fixture's ministack accepts; production deployments
+   persist their own warehouse + creds the same way."
   []
   {:tenant-id     fixture-tenant-id
    :name          "iceberg-rest"
    :type          "rest"
-   :config        {:url "http://iceberg-rest:8181"}
+   :config        {:uri                   "http://iceberg-rest:8181"
+                   :warehouse             "s3://warehouse/"
+                   :s3-endpoint           "http://ministack:4566"
+                   :s3-region             "us-east-1"
+                   :s3-access-key         "test"
+                   :s3-secret-key         "test"
+                   :s3-path-style-access? true}
    :namespace     ["demo"]
    :trino-catalog "iceberg"
    :tables        ["customers" "orders" "shipments"]
