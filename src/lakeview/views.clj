@@ -162,6 +162,38 @@
   (assoc (catalog/load-table-schema cat table-ref)
          :table-ref table-ref))
 
+(defn- snapshot-row-for-wire
+  "Stringify the 64-bit snapshot/parent ids so they survive JavaScript's
+   number precision (IEEE 754 doubles top out at 2^53). Iceberg ids
+   regularly exceed that; without this the UI shows a truncated id
+   that doesn't link back to the actual on-disk snapshot."
+  [s]
+  (cond-> s
+    (:snapshot-id s) (update :snapshot-id str)
+    (:parent-id s)   (update :parent-id str)))
+
+(defn snapshots-view
+  "Snapshots tab data (issue #86).
+
+   Reads the table's snapshot list through the catalog adapter
+   (Iceberg Java SDK -- no engine in the path) and returns
+   `{:table-ref ...
+     :current-snapshot-id S|nil
+     :snapshots [{:snapshot-id :parent-id :committed-at-ms :operation
+                  :schema-id :summary :current?} ...]}`.
+
+   `:snapshot-id` and `:parent-id` are stringified before they leave
+   this function so the UI does not lose precision when JS parses them.
+   `:summary` is the verbatim Iceberg Snapshot summary map so the
+   click-to-detail stat-card can render the key/value pairs without
+   another roundtrip."
+  [cat table-ref]
+  {:table-ref           table-ref
+   :current-snapshot-id (when-let [s (:snapshot-id (catalog/current-snapshot cat table-ref))]
+                          (str s))
+   :snapshots           (mapv snapshot-row-for-wire
+                              (catalog/list-snapshots cat table-ref))})
+
 (defn schema-view
   "PRD view 5: schema evolution.
 

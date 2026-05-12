@@ -41,6 +41,24 @@
      :committed-at-ms (.timestampMillis snapshot)
      :schema-id       (.schemaId snapshot)}))
 
+(defn- snapshot->row [^Snapshot s current-id]
+  (let [parent (.parentId s)]
+    {:snapshot-id     (.snapshotId s)
+     :parent-id       (when parent (long parent))
+     :committed-at-ms (.timestampMillis s)
+     :operation       (.operation s)
+     :schema-id       (when-let [sid (.schemaId s)] (int sid))
+     :summary         (into {} (.summary s))
+     :current?        (= (.snapshotId s) current-id)}))
+
+(defn- table-snapshots [^Table table]
+  (let [current (.currentSnapshot table)
+        cid     (when current (.snapshotId current))]
+    (->> (.snapshots table)
+         (mapv #(snapshot->row % cid))
+         (sort-by :committed-at-ms (fn [a b] (compare b a)))
+         vec)))
+
 (defn- table-metadata->map [^Table table]
   (let [ops      (.operations ^HasTableOperations table)
         metadata (.current ops)]
@@ -114,6 +132,11 @@
     (let [tid   (->table-identifier table-ref)
           table (.loadTable glue-catalog tid)]
       (ice/schema->json (.schema table))))
+
+  (list-snapshots [_ table-ref]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable glue-catalog tid)]
+      (table-snapshots table)))
 
   Closeable
   (close [_]

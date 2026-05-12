@@ -41,7 +41,17 @@
      JSON string (`org.apache.iceberg.SchemaParser/toJson`). Backs the
      Schema tab's \"View JSON\" popup and the `/schema/full` endpoint
      so operators can see the full recursive shape (every stable id,
-     every nested field) on demand."))
+     every nested field) on demand.")
+  (list-snapshots [this table-ref]
+    "Return the table's full snapshot list (newest first), each entry
+     `{:snapshot-id N :parent-id N|nil :committed-at-ms N
+       :operation S :summary {S S} :schema-id N|nil :current? bool}`.
+
+     `:summary` is the verbatim Iceberg Snapshot summary map (engine
+     name, files added/deleted, records added, etc.). Backs the
+     Snapshots tab (issue #86): the row list comes from the field
+     projection here; the click-to-detail stat-card consumes the
+     summary map directly without a second roundtrip."))
 
 (defn table-ref?
   "Predicate: is `x` a well-formed table reference?"
