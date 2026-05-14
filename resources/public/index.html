@@ -32,7 +32,19 @@
     </div>
     <div class="nav-section">
       <div class="nav-label">catalogs</div>
-      <div class="nav-item active" id="nav-catalog">iceberg-rest</div>
+      <!-- Catalog tree (issue #87). Built dynamically by sidebar JS:
+           click a catalog row to expand its namespaces; click a
+           namespace to expand its tables; click a table to navigate
+           to that table's view. The seed `iceberg-rest` row is the
+           single-catalog v1 surface; multi-catalog enumeration via
+           /api/v1/catalogs is a later slice. -->
+      <div id="catalog-tree">
+        <div class="catalog-tree-row catalog-tree-catalog active"
+             data-catalog="iceberg-rest">
+          <span class="catalog-tree-caret">+</span>
+          <span class="catalog-tree-label" id="nav-catalog">iceberg-rest</span>
+        </div>
+      </div>
     </div>
     <div class="nav-section">
       <div class="nav-label">tools</div>
@@ -983,6 +995,125 @@
   });
 
   document.getElementById('btn-sync').addEventListener('click', () => load());
+
+  // ---- Sidebar catalog tree (issue #87) ---------------------------------
+  // Hierarchical namespaces are deferred -- this tree handles a
+  // single-level namespace under each catalog. Click the caret on a
+  // catalog row to fetch /namespaces and render the children inline.
+  async function loadCatalogTree(catalogId) {
+    const url = '/api/v1/catalogs/' + encodeURIComponent(catalogId) + '/namespaces';
+    const headers = {'Accept': 'application/json'};
+    if (TARGET.token) headers['Authorization'] = 'Bearer ' + TARGET.token;
+    const r = await fetch(url, {headers});
+    if (!r.ok) throw new Error('namespaces ' + r.status);
+    return r.json();
+  }
+
+  function highlightTreeTable() {
+    document.querySelectorAll('#catalog-tree .catalog-tree-table')
+      .forEach((el) => {
+        const isActive = el.dataset.catalog === TARGET.catalog &&
+                         el.dataset.namespace === TARGET.schema &&
+                         el.dataset.table === TARGET.table;
+        el.classList.toggle('active', isActive);
+      });
+  }
+
+  function navigateToTable(catalog, namespace, table) {
+    TARGET.catalog = catalog;
+    TARGET.schema  = namespace;
+    TARGET.table   = table;
+    const params = new URLSearchParams(location.search);
+    params.set('catalog', catalog);
+    params.set('schema',  namespace);
+    params.set('table',   table);
+    history.replaceState(null, '', '?' + params.toString() + location.hash);
+    highlightTreeTable();
+    load();
+  }
+
+  function renderTableNodes(parentEl, catalog, namespace, tables) {
+    parentEl.innerHTML = (tables || []).map((t) =>
+      '<div class="catalog-tree-row catalog-tree-table" ' +
+        'data-catalog="' + escapeHtml(catalog) + '" ' +
+        'data-namespace="' + escapeHtml(namespace) + '" ' +
+        'data-table="' + escapeHtml(t) + '">' +
+        '<span class="catalog-tree-caret"></span>' +
+        '<span class="catalog-tree-label">' + escapeHtml(t) + '</span>' +
+      '</div>'
+    ).join('');
+  }
+
+  function renderNamespaceNodes(parentEl, catalog, namespaces) {
+    parentEl.innerHTML = (namespaces || []).map((ns, idx) =>
+      '<div class="catalog-tree-row catalog-tree-namespace" ' +
+        'data-catalog="' + escapeHtml(catalog) + '" ' +
+        'data-namespace="' + escapeHtml(ns.name) + '" ' +
+        'data-tables="' + encodeURIComponent(JSON.stringify(ns.tables || [])) + '">' +
+        '<span class="catalog-tree-caret">+</span>' +
+        '<span class="catalog-tree-label">' + escapeHtml(ns.name) + '</span>' +
+      '</div>' +
+      '<div class="catalog-tree-tables-' + idx + '" data-expanded="false"></div>'
+    ).join('');
+  }
+
+  function toggleCatalogRow(row) {
+    const catalog = row.dataset.catalog;
+    const next = row.nextElementSibling &&
+                 row.nextElementSibling.classList &&
+                 row.nextElementSibling.classList.contains('catalog-tree-children')
+      ? row.nextElementSibling : null;
+    const caret = row.querySelector('.catalog-tree-caret');
+    if (next) {
+      // Collapse: drop the children container; clear caret.
+      next.remove();
+      caret.textContent = '+';
+      return;
+    }
+    caret.textContent = '...';
+    loadCatalogTree(catalog).then((view) => {
+      caret.textContent = '-';
+      const container = document.createElement('div');
+      container.className = 'catalog-tree-children';
+      row.parentNode.insertBefore(container, row.nextSibling);
+      renderNamespaceNodes(container, catalog, view.namespaces);
+      highlightTreeTable();
+    }).catch(() => { caret.textContent = '+'; });
+  }
+
+  function toggleNamespaceRow(row) {
+    const catalog   = row.dataset.catalog;
+    const namespace = row.dataset.namespace;
+    const tables    = JSON.parse(decodeURIComponent(row.dataset.tables || '[]'));
+    const next  = row.nextElementSibling;
+    const caret = row.querySelector('.catalog-tree-caret');
+    if (!next) return;
+    const expanded = next.dataset.expanded === 'true';
+    if (expanded) {
+      next.innerHTML = '';
+      next.dataset.expanded = 'false';
+      caret.textContent = '+';
+    } else {
+      renderTableNodes(next, catalog, namespace, tables);
+      next.dataset.expanded = 'true';
+      caret.textContent = '-';
+      highlightTreeTable();
+    }
+  }
+
+  document.getElementById('catalog-tree').addEventListener('click', (ev) => {
+    const tableRow = ev.target.closest('.catalog-tree-table');
+    if (tableRow) {
+      navigateToTable(tableRow.dataset.catalog,
+                      tableRow.dataset.namespace,
+                      tableRow.dataset.table);
+      return;
+    }
+    const nsRow = ev.target.closest('.catalog-tree-namespace');
+    if (nsRow) { toggleNamespaceRow(nsRow); return; }
+    const catRow = ev.target.closest('.catalog-tree-catalog');
+    if (catRow) { toggleCatalogRow(catRow); return; }
+  });
 
   // 1s tick keeps the "refreshed Ns ago" indicator counting up between
   // scheduler ticks; cheap (textContent only).

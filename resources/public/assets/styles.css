@@ -127,6 +127,23 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .spark-svg{flex:1;height:30px}
 .spark-cur{font-family:'SFMono-Regular',Consolas,monospace;color:#8b949e;width:80px;text-align:right;font-size:11px}
 
+/* Catalog tree in the sidebar (issue #87). A flat tree, two levels
+   deep -- catalog -> namespace -> table. Click the caret to expand;
+   click a table label to navigate. Hierarchical namespaces are a
+   separate feature, hence the fixed two-tier indentation. */
+.catalog-tree-row{display:flex;align-items:center;gap:6px;padding:4px 16px;cursor:pointer;color:#8b949e;border-left:2px solid transparent;font-size:12px}
+.catalog-tree-row:hover{background:#1c2128;color:#c9d1d9}
+.catalog-tree-row.active{color:#10b981;background:#0d1f17;border-left-color:#10b981}
+.catalog-tree-caret{display:inline-block;width:10px;color:#484f58;font-size:11px;font-family:'SFMono-Regular',Consolas,monospace;text-align:center;user-select:none}
+.catalog-tree-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.catalog-tree-row.catalog-tree-catalog{font-weight:500}
+.catalog-tree-row.catalog-tree-namespace{padding-left:32px;color:#6e7681}
+.catalog-tree-row.catalog-tree-namespace:hover{color:#c9d1d9}
+.catalog-tree-row.catalog-tree-namespace.active{color:#10b981;background:transparent}
+.catalog-tree-row.catalog-tree-table{padding-left:50px;color:#6e7681}
+.catalog-tree-row.catalog-tree-table:hover{color:#c9d1d9}
+.catalog-tree-row.catalog-tree-table.active{color:#10b981;background:transparent}
+
 /* Snapshots tab (issue #86 / mockup line 556) -- per-operation
    color-coded dot. Row click highlights the selected snapshot
    so the stat-card below ties back to the picked row. */

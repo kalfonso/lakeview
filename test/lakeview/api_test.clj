@@ -543,6 +543,72 @@
                     :uri "/api/v1/catalogs/missing/tables/demo.customers/schema/full"})]
           (is (= 404 (:status r))))))))
 
+(defn- closeable-tree-catalog
+  "Closeable adapter wrapping a static-catalog double pre-populated
+   with the namespace/table tree exposed by /namespaces."
+  [namespaces tables-by-ns]
+  (let [inner (td/static-catalog
+               {:id           "iceberg-rest"
+                :namespaces   namespaces
+                :tables-by-ns tables-by-ns})]
+    (reify
+      catalog/CatalogAdapter
+      (catalog-id [_] (catalog/catalog-id inner))
+      (list-namespaces [_] (catalog/list-namespaces inner))
+      (list-tables [_ ns] (catalog/list-tables inner ns))
+      (current-snapshot [_ tref] (catalog/current-snapshot inner tref))
+      (load-table-metadata [_ tref] (catalog/load-table-metadata inner tref))
+      (load-table-schema [_ tref] (catalog/load-table-schema inner tref))
+      (load-table-schema-json [_ tref] (catalog/load-table-schema-json inner tref))
+      (list-snapshots [_ tref] (catalog/list-snapshots inner tref))
+      java.io.Closeable
+      (close [_] nil))))
+
+(deftest ^:unit namespaces-endpoint-shape
+  ;; Issue #87: /namespaces is the sidebar tree's data source -- one
+  ;; entry per namespace with its table names.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        adapter     (closeable-tree-catalog
+                     [["demo"] ["prod"]]
+                     {["demo"] [{:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                                {:catalog "iceberg-rest" :schema "demo" :table "orders"}]
+                      ["prod"] [{:catalog "iceberg-rest" :schema "prod" :table "audits"}]})
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/namespaces"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)))
+          (is (= "iceberg-rest" (:catalog body)))
+          (is (= [{:name "demo" :tables ["customers" "orders"]}
+                  {:name "prod" :tables ["audits"]}]
+                 (:namespaces body))))))))
+
+(deftest ^:unit namespaces-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] nil)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/namespaces"})]
+          (is (= 404 (:status r))))))))
+
+(deftest ^:unit namespaces-endpoint-502-when-adapter-fails
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        h           (api/handler
+                     {:datasource stub :auth {}
+                      :catalog-opener (fn [_] (throw (ex-info "boom" {})))})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/namespaces"})]
+          (is (= 502 (:status r))))))))
+
 (deftest ^:unit snapshots-endpoint-shape
   ;; Issue #86: /snapshots returns the table's snapshot list (newest
   ;; first) sourced from the catalog adapter (Iceberg SDK), with the
@@ -753,6 +819,18 @@
       (is (.contains body "location.hash")
           "tab click + init must read/write location.hash"))
 
+    (testing "Sidebar exposes an expandable catalog tree (issue #87)"
+      (doseq [marker ["id=\"catalog-tree\""
+                      "catalog-tree-catalog"
+                      "data-catalog=\"iceberg-rest\""
+                      "function loadCatalogTree"
+                      "function toggleCatalogRow"
+                      "function toggleNamespaceRow"
+                      "function navigateToTable"
+                      "/namespaces"]]
+        (is (.contains body marker)
+            (str "missing catalog-tree marker: " marker))))
+
     (testing "Snapshots tab is wired live (issue #86)"
       ;; Replaces the per-snapshot placeholder card with a live table
       ;; sourced from /snapshots; clicking a row drops the Iceberg
@@ -810,4 +888,12 @@
                      ".op-delete"
                      ".op-replace"]]
         (is (.contains css klass)
-            (str "missing snapshot rule: " klass))))))
+            (str "missing snapshot rule: " klass))))
+    (testing "catalog-tree classes are served (issue #87)"
+      (doseq [klass [".catalog-tree-row"
+                     ".catalog-tree-caret"
+                     ".catalog-tree-catalog"
+                     ".catalog-tree-namespace"
+                     ".catalog-tree-table"]]
+        (is (.contains css klass)
+            (str "missing catalog-tree rule: " klass))))))

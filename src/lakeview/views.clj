@@ -194,6 +194,21 @@
    :snapshots           (mapv snapshot-row-for-wire
                               (catalog/list-snapshots cat table-ref))})
 
+(defn namespaces-view
+  "Catalog-tree data for the sidebar (issue #87).
+
+   Returns `{:catalog id :namespaces [{:name S :tables [S ...]} ...]}`,
+   reading through the catalog adapter (Iceberg Java SDK). Single-level
+   namespaces only -- hierarchical namespaces are a separate feature.
+   Order of namespaces and tables mirrors the adapter's iteration order
+   so the catalog's own sort preference flows through to the UI."
+  [cat]
+  {:catalog    (catalog/catalog-id cat)
+   :namespaces (mapv (fn [ns-segments]
+                       {:name   (last ns-segments)
+                        :tables (mapv :table (catalog/list-tables cat ns-segments))})
+                     (catalog/list-namespaces cat))})
+
 (defn schema-view
   "PRD view 5: schema evolution.
 

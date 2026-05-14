@@ -18,6 +18,21 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .nav-sub{padding-left:38px;font-size:12px}
 .nav-sub .nav-item{padding:4px 8px;border-left:none;color:#6e7681}
 .nav-sub .nav-item.active{color:#10b981;background:transparent}
+/* Catalog tree (issue #87) -- mirrors served stylesheet so the mockup
+   reads as the source of truth. Catalog row toggles namespaces;
+   namespace row toggles tables. */
+.catalog-tree-row{display:flex;align-items:center;gap:6px;padding:4px 16px;cursor:pointer;color:#8b949e;border-left:2px solid transparent;font-size:12px}
+.catalog-tree-row:hover{background:#1c2128;color:#c9d1d9}
+.catalog-tree-row.active{color:#10b981;background:#0d1f17;border-left-color:#10b981}
+.catalog-tree-caret{display:inline-block;width:10px;color:#484f58;font-size:11px;font-family:'SFMono-Regular',Consolas,monospace;text-align:center;user-select:none}
+.catalog-tree-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.catalog-tree-row.catalog-tree-catalog{font-weight:500}
+.catalog-tree-row.catalog-tree-namespace{padding-left:32px;color:#6e7681}
+.catalog-tree-row.catalog-tree-namespace:hover{color:#c9d1d9}
+.catalog-tree-row.catalog-tree-namespace.active{color:#10b981;background:transparent}
+.catalog-tree-row.catalog-tree-table{padding-left:50px;color:#6e7681}
+.catalog-tree-row.catalog-tree-table:hover{color:#c9d1d9}
+.catalog-tree-row.catalog-tree-table.active{color:#10b981;background:transparent}
 .sidebar-bottom{margin-top:auto;padding:12px 16px;border-top:1px solid #21262d}
 .sync-status{display:flex;align-items:center;gap:6px;font-size:11px;color:#6e7681}
 .sync-dot{width:6px;height:6px;border-radius:50%;background:#10b981}
@@ -196,10 +211,37 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
         <svg viewBox="0 0 16 16" fill="currentColor"><path d="M1 2.5A1.5 1.5 0 012.5 1h3A1.5 1.5 0 017 2.5v3A1.5 1.5 0 015.5 7h-3A1.5 1.5 0 011 5.5v-3zm8 0A1.5 1.5 0 0110.5 1h3A1.5 1.5 0 0115 2.5v3A1.5 1.5 0 0113.5 7h-3A1.5 1.5 0 019 5.5v-3zm-8 8A1.5 1.5 0 012.5 9h3A1.5 1.5 0 017 10.5v3A1.5 1.5 0 015.5 15h-3A1.5 1.5 0 011 13.5v-3zm8 0A1.5 1.5 0 0110.5 9h3A1.5 1.5 0 0115 10.5v3A1.5 1.5 0 0113.5 15h-3A1.5 1.5 0 019 13.5v-3z"/></svg>
         All catalogs
       </div>
-      <div class="nav-sub">
-        <div class="nav-item active" onclick="selectNav(this)">glue-prod</div>
-        <div class="nav-item" onclick="selectNav(this)">glue-analytics</div>
-        <div class="nav-item" onclick="selectNav(this)">polaris-dev</div>
+      <!-- Catalog tree (issue #87). Each catalog row carries a caret
+           that toggles its namespaces inline; each namespace toggles
+           its tables. Hierarchical namespaces (multi-segment) are a
+           separate feature; this mockup pins single-level only. -->
+      <div class="catalog-tree-row catalog-tree-catalog active">
+        <span class="catalog-tree-caret">-</span>
+        <span class="catalog-tree-label">glue-prod</span>
+      </div>
+      <div class="catalog-tree-row catalog-tree-namespace">
+        <span class="catalog-tree-caret">-</span>
+        <span class="catalog-tree-label">analytics</span>
+      </div>
+      <div class="catalog-tree-row catalog-tree-table active">
+        <span class="catalog-tree-caret"></span>
+        <span class="catalog-tree-label">orders</span>
+      </div>
+      <div class="catalog-tree-row catalog-tree-table">
+        <span class="catalog-tree-caret"></span>
+        <span class="catalog-tree-label">customers</span>
+      </div>
+      <div class="catalog-tree-row catalog-tree-namespace">
+        <span class="catalog-tree-caret">+</span>
+        <span class="catalog-tree-label">finance</span>
+      </div>
+      <div class="catalog-tree-row catalog-tree-catalog">
+        <span class="catalog-tree-caret">+</span>
+        <span class="catalog-tree-label">glue-analytics</span>
+      </div>
+      <div class="catalog-tree-row catalog-tree-catalog">
+        <span class="catalog-tree-caret">+</span>
+        <span class="catalog-tree-label">polaris-dev</span>
       </div>
     </div>
     <div class="nav-section">
