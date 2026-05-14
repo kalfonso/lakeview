@@ -11,6 +11,7 @@
    fixture). Engine-side metadata-view reads stay separate (see
    `lakeview.engine`)."
   (:require [lakeview.catalog :as catalog]
+            [lakeview.catalog.iceberg-metrics :as ice-metrics]
             [lakeview.catalog.iceberg-schema :as ice])
   (:import (java.io Closeable)
            (org.apache.iceberg HasTableOperations Snapshot Table)
@@ -125,6 +126,11 @@
     (let [tid   (->table-identifier table-ref)
           table (.loadTable rest-catalog tid)]
       (table-snapshots table)))
+
+  (compute-table-stats [_ table-ref opts]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable rest-catalog tid)]
+      (ice-metrics/table->stats table opts)))
 
   Closeable
   (close [_]

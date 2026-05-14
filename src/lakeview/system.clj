@@ -5,44 +5,32 @@
      1. open the Postgres datasource and run pending migrations
      2. (optionally) run the bootstrap registration for a catalog +
         tables (issue #67) -- emits scanner targets
-     3. build a Trino engine (or accept a pre-built one)
+     3. open one catalog adapter (Iceberg Java SDK) per registered
+        catalog -- the scanner loops and the API handlers share it
      4. stand up the Reitit-ring HTTP handler on Jetty
      5. start one scanner loop per scanner target
 
-   `stop!` reverses all of the above. Idempotent: safe to call on a
-   partially-started system or on a stub."
+   `stop!` reverses all of the above. Idempotent."
   (:require [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [ring.adapter.jetty :as jetty]
             [lakeview.api :as api]
             [lakeview.bootstrap :as bootstrap]
-            [lakeview.engine :as engine-proto]
-            [lakeview.engine.trino :as trino]
             [lakeview.migrations :as migrations]
-            [lakeview.scanner :as scanner]))
+            [lakeview.scanner :as scanner])
+  (:import (java.io Closeable)))
 
-(defn- build-engine
-  "Resolve the `:engine` config slot.
-
-   Accepts either:
-     - a config map (e.g. {:url \"jdbc:trino://...\" :user \"lakeview\"})
-       which is passed to `trino/engine` and probed once with `SELECT 1`;
-     - or an already-satisfying `QueryEngine` record/instance, which is
-       returned as-is. Tests inject stubs through this path."
-  [engine]
-  (cond
-    (nil? engine) nil
-    (satisfies? engine-proto/QueryEngine engine) engine
-    :else
-    (let [e (trino/engine engine)]
-      (try
-        (engine-proto/execute-sql e "SELECT 1")
-        (log/info "Trino engine probe ok:" (:url engine))
-        (catch Throwable t
-          (log/warn t "Trino engine probe failed for"
-                    (:url engine)
-                    "-- scans will fail until reachable")))
-      e)))
+(defn- open-bootstrap-adapter
+  "Open a `CatalogAdapter` from a bootstrap row. Reuses the same
+   `default-catalog-opener` the API handlers use so production and
+   tests stay on one open path."
+  [bootstrap]
+  (let [row {:name (:name bootstrap)
+             :type (:type bootstrap)
+             :config (-> (or (:config bootstrap) {})
+                         (cond-> (:trino-catalog bootstrap)
+                           (assoc :trino_catalog (:trino-catalog bootstrap))))}]
+    (api/default-catalog-opener row)))
 
 (defn- collect-scanner-targets
   "Flatten the legacy `:scanner` slot, the `:scanners` slot, and the
@@ -56,22 +44,19 @@
 (defn start!
   "Start the system from `config`:
      {:db        {:jdbc-url ... :user ... :password ...}
-      :engine    {:host ... :user ...}                      ; or a pre-built
-                                                            ; QueryEngine
       :http      {:port 8090 :join? false}
       :auth      {:dev-token \"...\"}
       :bootstrap nil OR {:tenant-id :name :type :config
-                         :namespace :tables :trino-catalog
-                         :interval-ms}                      ; see lakeview.bootstrap
+                         :namespace :tables :interval-ms} ; see bootstrap
       :scanner   nil OR {single scanner target -- legacy}
       :scanners  nil OR [scanner-target ...]}
 
-   Each top-level section is optional except :db; missing sections leave
-   that subsystem disabled. Returns the started system map with
-     :datasource :engine :handler :server :scanners (vector)."
-  [{:keys [db engine http auth bootstrap auto-migrate?]
+   Each top-level section is optional except :db. Returns the started
+   system map with `:datasource :handler :server :scanners :adapters`
+   so `stop!` can close them in order."
+  [{:keys [db http auth bootstrap catalog auto-migrate?]
     :or   {auto-migrate? true}
-    :as cfg}]
+    :as   cfg}]
   (let [datasource    (jdbc/get-datasource
                        (or db (throw (ex-info ":db config required" {}))))
         _             (if auto-migrate?
@@ -84,28 +69,28 @@
         bootstrap-out (when bootstrap
                         (log/info "Bootstrapping catalog" (:name bootstrap))
                         (bootstrap/bootstrap! datasource bootstrap))
-        engine-rec    (build-engine engine)
-        ;; The engine reaches the API handler so /storage (issue #79)
-        ;; can live-compute via the QueryEngine. Other endpoints stay
-        ;; PG-cached.
+        ;; The catalog adapter is shared by every scanner loop. Tests
+        ;; inject a pre-built `:catalog` to avoid touching the network;
+        ;; production lets us derive it from the bootstrap row.
+        owned-adapter? (and bootstrap (nil? catalog))
+        adapter        (or catalog
+                           (when bootstrap (open-bootstrap-adapter bootstrap)))
         handler       (api/handler {:datasource datasource
-                                    :engine     engine-rec
                                     :auth       (or auth {})})
         server        (when http
                         (jetty/run-jetty handler
                                          (merge {:port 8090 :join? false} http)))
         targets       (collect-scanner-targets cfg (:scanner-targets bootstrap-out))
-        scanner-hs    (when (and (seq targets) engine-rec)
+        scanner-hs    (when (and (seq targets) adapter)
                         ;; Each target spawns TWO loops: a health scan
-                        ;; (default :scan-fn) and a timeline scan that
-                        ;; persists snapshot history. Distinct advisory-
-                        ;; lock keys keep them from serializing.
+                        ;; (default :scan-fn) and a timeline scan. Distinct
+                        ;; advisory-lock keys keep them from serializing.
                         (vec
                          (mapcat
                           (fn [t]
                             (let [base (assoc t
                                               :datasource datasource
-                                              :engine engine-rec)]
+                                              :catalog adapter)]
                               [(scanner/scanner-loop! base)
                                (scanner/scanner-loop!
                                 (assoc base
@@ -113,20 +98,22 @@
                                        :days 30))]))
                           targets)))]
     {:datasource datasource
-     :engine     engine-rec
      :handler    handler
      :server     server
-     :scanners   (vec scanner-hs)}))
+     :scanners   (vec scanner-hs)
+     ;; Only close adapters we opened ourselves. Tests pass `:catalog`
+     ;; in directly and own its lifecycle.
+     :adapters   (vec (when (and adapter owned-adapter?) [adapter]))}))
 
 (defn stop!
   "Stop a running system map. Idempotent."
-  [{:keys [server engine scanners datasource]}]
+  [{:keys [server scanners datasource adapters]}]
   (doseq [h scanners]
     (try @((:stop! h)) (catch Throwable t (log/warn t "scanner stop"))))
   (when server
     (try (.stop server) (catch Throwable t (log/warn t "server stop"))))
-  (when engine
-    (try (.close engine) (catch Throwable t (log/warn t "engine close"))))
+  (doseq [^Closeable a adapters]
+    (try (.close a) (catch Throwable t (log/warn t "adapter close"))))
   (when (instance? java.io.Closeable datasource)
     (try (.close ^java.io.Closeable datasource)
          (catch Throwable t (log/warn t "datasource close"))))

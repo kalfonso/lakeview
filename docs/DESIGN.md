@@ -146,27 +146,49 @@ Combine multiple acquisition methods, letting customers choose their tier based 
 
 **Viability:** High as the long-term architecture. Risky as the v1 scope.
 
-## Recommendation: phased approach starting with Option 2
+## Recommendation: Option 1 (direct metadata read) -- post-#90 update
 
-Recommend **Option 2 (polling metadata views via query engines) as the v1 acquisition path**, with explicit architectural support for adding Option 1 (direct metadata read) and Option 3 (MetricsReporter) in later phases.
+The v1 implementation initially shipped on **Option 2** (polling metadata
+views via Trino) for fastest time-to-functional. Issue #90 (May 2026)
+re-platformed the entire read path onto **Option 1 (direct metadata
+read via the Iceberg Java SDK)**. Trino is gone from the runtime stack.
 
-### Why Option 2 first
+### Why the switch
 
-* **Fastest path to a functional product.** Customers already have query engines configured; onboarding is "give us a connection string and credentials." No reporter SDK to ship, no storage IAM gymnastics.  
-* **Best feature-to-effort ratio for v1.** Metadata views answer the core operational questions: small files, snapshot history, schema evolution, storage size, partition layout, maintenance debt.  
-* **Lowest security review friction.** "We run SELECT queries against metadata views in your warehouse" is a request enterprise security teams understand and can scope cleanly.  
-* **Engine-level RBAC is well-understood.** Customers can grant metadata-views-only access via standard SQL grants per engine; no novel security primitives required.  
-* **The gaps Option 2 has are mostly v3+ features anyway.** Orphan detection, deep Puffin file introspection, catalog/storage drift detection (confirm these don’t come first in a customer pain ranking assessment).
+* **Removes the brittle dependency.** Storage was the only view that
+  required Trino; it was the only panel that broke when the Trino
+  container OOM'd or was reachable from a different network than the
+  catalog. With Option 1 every panel reads through one code path.
+* **One source of truth.** Health, storage, timeline, schema and
+  snapshots now all derive from the same `compute-table-stats`
+  manifest walk. There are no per-engine SQL dialect quirks to keep
+  in sync.
+* **No engine-side RBAC story to wire.** Customers grant LakeView
+  access to the catalog (REST/Glue) + storage metadata prefix; nothing
+  on a query engine needs special scoping.
+* **The Option-2 gaps that motivated v3 (orphan detection, manifest
+  forensics, catalog/storage drift) are now in scope.** They only need
+  manifest reads, which we already do.
 
-### Phased roadmap
+### Phased roadmap (revised)
 
-**v1 (months 0–3): query-engine polling.** Trino reference dialect with Athena, Snowflake, and Apache Spark adapters. REST/Glue/Snowflake/Unity catalog discovery. Databricks SQL deferred to v2 (lands alongside direct-metadata-read mode and Unity Catalog acceptance coverage); DuckDB deferred pending metadata-view exposure (see `docs/connector-duckdb-review.md`).
+**v1 (shipped): Iceberg Java SDK direct metadata read.** REST + Glue
+catalog adapters; every operational view derived from
+`compute-table-stats`. No query engine in the path.
 
-**v2 (months 3-6): MetricsReporter integration.** Ship reporter SDK, ingest endpoint, event-sourced enrichment of polling-derived state. Real-time activity layer atop the polling baseline. Strict-mode deployment option for customers that use ingestion approaches that support **MetricsReporter** and have stricter security requirements.
+**v2: MetricsReporter integration.** Ship reporter SDK, ingest endpoint,
+event-sourced enrichment on top of the periodic manifest walk. Real-time
+activity layer for customers running Iceberg-writing engines
+(Spark/Flink/Kafka Connect) that support `MetricsReporter`.
 
-**v3 (months 6-9): Direct metadata read for advanced features.** Add Iceberg Java library path for orphan detection, manifest forensics, catalog/storage drift. Optional, customer-controlled, fully scoped to metadata storage prefix.
+**v2+: query-engine polling (optional secondary path).** For customers
+who want to avoid granting LakeView S3 metadata-prefix access, expose
+a Trino/Athena/Snowflake adapter that runs the same metric shape
+against `$files`/`$snapshots`/`$manifests`. The metric contract is
+already engine-agnostic.
 
-**v3+ (6+): Maintenance execution.** Optional Amoro integration as a backend; native maintenance for customers not running Amoro.
+**v3+: Maintenance execution.** Optional Amoro integration as a
+backend; native maintenance for customers not running Amoro.
 
 ---
 
@@ -183,17 +205,20 @@ Recommend **Option 2 (polling metadata views via query engines) as the v1 acquis
 
 ### Components
 
-* **Catalog adapters** (Clojure protocol): per-catalog implementations wrapping Iceberg Java `Catalog` subclasses for table discovery, namespace listing, current metadata pointer retrieval.  
-* **Query engine connectors** (Clojure protocol): per-engine implementations executing standardized SQL against metadata views. Trino-dialect reference, adapters per engine (Snowflake, Athena, Apache Spark).  
+* **Catalog adapters** (Clojure protocol): per-catalog implementations wrapping Iceberg Java `Catalog` subclasses. The protocol is the single read surface: discovery (namespaces/tables), metadata pointer (`load-table-metadata`), schema (`load-table-schema`, `load-table-schema-json`), snapshot history (`list-snapshots`), and the operational metrics bundle (`compute-table-stats`, which walks manifests + data files for files/bytes/partitions/formats/manifests stats).
 * **Scanner/scheduler:** `core.async`\-based orchestration. Adaptive polling per table based on activity. Bounded concurrency. PostgreSQL advisory locks for cross-replica coordination.  
 * **Metadata store:** PostgreSQL schema covering catalogs, namespaces, tables, snapshots, schemas, manifests, partition specs, scan runs, derived metrics time-series, findings.  
 * **Analytics engine:** Pure Clojure functions deriving health scores, debt rankings, drift detection from raw metadata. Async post-scan computation.  
 * **REST API \+ UI:** Thin layer over derived metrics. Five views as React components on Kpow's design system.  
 * **Kpow/Flex integration:** Bidirectional with Kpow/Flex. For Iceberg tables backing Kafka topics or ingested via Apache Flink. See "Streaming integration" below.
 
-### Metadata view query reference
+### Metadata reference (Iceberg Java SDK + reference SQL for the future v2+ engine path)
 
-The reference dialect is Trino. Translate per-engine adapters.
+Issue #90 moved every operational view onto the Iceberg Java SDK; the
+runtime no longer issues SQL. The reference SQL below is preserved
+for the future v2+ optional engine path (Trino/Athena/Snowflake)
+documented in the roadmap, and as a readable spec of what each metric
+means. The reference dialect is Trino.
 
 **Table health -- data files (per table):**
 
