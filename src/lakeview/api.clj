@@ -582,12 +582,17 @@
 
 (defn handler
   "Top-level handler: router + 404 default for unmatched routes + a
-   classpath-asset path for `/assets/*`."
+   classpath-asset path for `/assets/*` and the shadow-cljs bundle
+   at `/js/*` (issue #92)."
   [deps]
   (ring/ring-handler
    (router deps)
    (ring/routes
     (ring/create-resource-handler {:path "/assets" :root "public/assets"})
+    ;; #92: serve the compiled CLJS bundle (main.js) and its
+    ;; goog-source-map sidecars from the classpath so the static
+    ;; index.html can load `/js/main.js`.
+    (ring/create-resource-handler {:path "/js" :root "public/js"})
     (ring/create-default-handler
      {:not-found (fn [req]
                    (problem {:status 404 :title "Not found"
