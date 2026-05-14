@@ -18,8 +18,6 @@
 (deftest ^:unit config-fixture-rest-profile-emits-bootstrap
   (let [c (main/config-from-env
            (env-fn {"LAKEVIEW_PG_URL"            "jdbc:postgresql://x/y"
-                    "LAKEVIEW_TRINO_URL"         "jdbc:trino://trino:8080/iceberg"
-                    "LAKEVIEW_TRINO_USER"        "lakeview"
                     "LAKEVIEW_BOOTSTRAP_PROFILE" "fixture-rest"}))
         b (:bootstrap c)]
 
@@ -27,8 +25,6 @@
       (is (some? b))
       (is (= "iceberg-rest" (:name b)))
       (is (= "rest" (:type b)))
-      (is (= "iceberg" (:trino-catalog b))
-          "the Trino-side catalog id is `iceberg` per test-fixture/trino/catalog/iceberg.properties")
       (is (= ["demo"] (:namespace b)))
       (is (= ["customers" "orders" "shipments"] (:tables b)))
       (is (uuid? (:tenant-id b))))

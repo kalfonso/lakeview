@@ -6,16 +6,15 @@
    onboarding endpoints (issue #67).
 
    Returns scanner-target maps shaped for `lakeview.scanner/scanner-loop!`
-   minus `:datasource` and `:engine`, which the system layer attaches.
+   minus `:datasource` and `:catalog`, which the system layer attaches.
 
    v1 constraints:
      - single namespace per call (slice-1 supports single-level
        namespaces only -- multi-part Iceberg namespaces are issue #57)
-     - the engine table-ref uses `:trino-catalog` when present, falling
-       back to `:name` so the lakeview catalog name and the Trino-side
-       JDBC catalog name can differ (the docker fixture has
-       `iceberg-rest` as the lakeview name and `iceberg` as Trino's
-       catalog ID)."
+     - the table-ref carries the lakeview catalog name directly --
+       post-#90 the catalog adapter (Iceberg Java SDK) is the only
+       data path, so the engine-side catalog alias the legacy Trino
+       path needed is gone."
   (:require [clojure.string :as str]
             [lakeview.persistence :as p]))
 
@@ -36,7 +35,6 @@
      :config         map   -- catalogs.config jsonb (required, may be {})
      :namespace      vector of strings              (required, single-level only)
      :tables         seq of table names             (required, may be empty)
-     :trino-catalog  string -- engine-side catalog  (optional, defaults to :name)
      :interval-ms    long   -- scanner cadence      (optional, default 300_000)
 
    Returns:
@@ -45,27 +43,16 @@
       :scanner-targets [{:tenant-id ... :catalog-id ... :table-id ...
                          :table-ref {:catalog :schema :table}
                          :interval-ms ...} ...]}"
-  [datasource {:keys [tenant-id name type config namespace tables
-                      trino-catalog interval-ms]
+  [datasource {:keys [tenant-id name type config namespace tables interval-ms]
                :or   {interval-ms 300000}}]
   (let [cid       (p/upsert-catalog! datasource
                                      {:tenant-id tenant-id
                                       :name      name
                                       :type      type
-                                      ;; Persist `:trino_catalog` in
-                                      ;; the JSONB so the API can
-                                      ;; recover the engine-side
-                                      ;; catalog at request time
-                                      ;; (issue #79; /storage runs
-                                      ;; live against the engine).
-                                      :config    (cond-> (or config {})
-                                                   trino-catalog
-                                                   (assoc :trino_catalog
-                                                          trino-catalog))})
+                                      :config    (or config {})})
         nsid      (p/upsert-namespace! datasource
                                        {:catalog-id cid :parts namespace})
-        engine-cat (or trino-catalog name)
-        schema     (str/join "." namespace)
+        schema    (str/join "." namespace)
         targets   (mapv (fn [tbl]
                           (let [tid (p/upsert-table!
                                      datasource
@@ -77,7 +64,7 @@
                             {:tenant-id   tenant-id
                              :catalog-id  cid
                              :table-id    tid
-                             :table-ref   {:catalog engine-cat
+                             :table-ref   {:catalog name
                                            :schema  schema
                                            :table   tbl}
                              :interval-ms interval-ms}))

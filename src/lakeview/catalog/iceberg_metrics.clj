@@ -1,0 +1,203 @@
+(ns lakeview.catalog.iceberg-metrics
+  "Compute the operational metrics the five PRD views need straight off
+   an Iceberg `Table` (DESIGN.md option 1, direct metadata read).
+
+   This used to live across a query-engine protocol + per-engine SQL
+   templates (`lakeview.engine` + `lakeview.sql.trino`); issue #90
+   replaced that path with the Iceberg Java SDK so a single code path
+   feeds every view and the customer no longer needs to run Trino
+   for LakeView to work.
+
+   The output map is shaped for the existing health scorer and the
+   storage/debt/timeline views:
+
+     {:metrics              {:total-files :small-files :total-bytes
+                             :small-file-bytes :partition-count
+                             :avg-file-size :p50-file-size
+                             :data-files :delete-files
+                             :manifest-count :avg-files-per-manifest
+                             :total-manifest-bytes :current-bytes
+                             :all-referenced-bytes :snapshot-count}
+      :latest-added-bytes   long
+      :partitions           [{:partition :files :bytes :records} ...]
+      :file-formats         [{:file-format :files :bytes} ...]
+      :snapshots            [{:snapshot-id :parent-id :committed-at-ms
+                              :operation :schema-id :summary :current?}
+                             ...]}"
+  (:import (org.apache.iceberg DataFile FileContent ManifestContent
+                               ManifestFile Snapshot Table)))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private default-small-file-threshold-bytes 33554432) ; 32 MiB
+
+(defn- summary-long [^Snapshot s ^String k]
+  (when-let [v (.get (.summary s) k)]
+    (try (Long/parseLong v) (catch Exception _ 0))))
+
+(defn- p50 [sizes]
+  ;; Simple median over the in-memory file-size list; v1 tables in scope
+  ;; cap at a few thousand files. Caller filters out zero-byte entries.
+  (if (empty? sizes)
+    0
+    (let [sorted (vec (sort sizes))]
+      (nth sorted (quot (count sorted) 2)))))
+
+(defn- partition-key
+  "Render the partition struct of `df` as `transform_field=value` per
+   `PartitionSpec.partitionToPath`. v1 supports a single-level partition
+   spec only; multi-field specs render as `a=v1/b=v2`."
+  ^String [^Table table ^DataFile df]
+  (-> table (.spec) (.partitionToPath (.partition df))))
+
+(defn- collect-data-files
+  "Walk `table.newScan().planFiles()` once and collapse per-file rows
+   into the metrics map + partition/format breakdowns. One scan, one
+   pass; the file iterator is closed afterwards."
+  [^Table table small-threshold]
+  (let [scan (.newScan table)]
+    (with-open [tasks (.planFiles scan)]
+      (let [it (.iterator tasks)
+            !total-files (volatile! 0)
+            !total-bytes (volatile! 0)
+            !small-files (volatile! 0)
+            !small-bytes (volatile! 0)
+            !partitions  (volatile! (transient {}))
+            !formats     (volatile! (transient {}))
+            !sizes       (volatile! (transient []))]
+        (while (.hasNext it)
+          (let [^org.apache.iceberg.FileScanTask task (.next it)
+                ^DataFile df (.file task)
+                size (.fileSizeInBytes df)
+                records (.recordCount df)
+                pkey  (partition-key table df)
+                fmt   (str (.format df))]
+            (vswap! !total-files inc)
+            (vswap! !total-bytes + size)
+            (when (< size small-threshold)
+              (vswap! !small-files inc)
+              (vswap! !small-bytes + size))
+            (vswap! !sizes conj! size)
+            (vswap! !partitions
+                    (fn [m]
+                      (let [row (get m pkey {:partition pkey :files 0 :bytes 0 :records 0})]
+                        (assoc! m pkey
+                                (-> row
+                                    (update :files inc)
+                                    (update :bytes + size)
+                                    (update :records + records))))))
+            (vswap! !formats
+                    (fn [m]
+                      (let [row (get m fmt {:file-format fmt :files 0 :bytes 0})]
+                        (assoc! m fmt
+                                (-> row
+                                    (update :files inc)
+                                    (update :bytes + size))))))))
+        (let [total-files (long @!total-files)
+              total-bytes (long @!total-bytes)
+              sizes       (persistent! @!sizes)
+              parts       (persistent! @!partitions)
+              fmts        (persistent! @!formats)]
+          {:total-files       total-files
+           :total-bytes       total-bytes
+           :small-files       (long @!small-files)
+           :small-file-bytes  (long @!small-bytes)
+           :partition-count   (count parts)
+           :avg-file-size     (if (pos? total-files)
+                                (long (/ total-bytes total-files))
+                                0)
+           :p50-file-size     (p50 sizes)
+           :partitions        (vec (sort-by (fn [p] (- ^long (:bytes p))) (vals parts)))
+           :file-formats      (vec (sort-by (fn [f] (- ^long (:bytes f))) (vals fmts)))})))))
+
+(defn- manifests-info
+  "Walk the current snapshot's manifests once to produce manifest count,
+   average files-per-manifest, total manifest bytes, plus the
+   data-vs-delete file split that the delete-burden health component
+   needs."
+  [^Table table ^Snapshot current io]
+  (if (nil? current)
+    {:manifest-count 0 :total-manifest-bytes 0 :avg-files-per-manifest 0.0
+     :data-files 0 :delete-files 0}
+    (let [all (.allManifests current io)
+          n   (count all)]
+      (loop [i 0
+             total-bytes 0
+             files-sum 0
+             data-files 0
+             delete-files 0]
+        (if (>= i n)
+          {:manifest-count         n
+           :total-manifest-bytes   (long total-bytes)
+           :avg-files-per-manifest (if (pos? n) (double (/ files-sum n)) 0.0)
+           :data-files             (long data-files)
+           :delete-files           (long delete-files)}
+          (let [^ManifestFile m (.get ^java.util.List all (int i))
+                added            (or (.addedFilesCount m) 0)
+                existing         (or (.existingFilesCount m) 0)
+                files            (+ (int added) (int existing))
+                is-delete?       (= ManifestContent/DELETES (.content m))]
+            (recur (inc i)
+                   (+ total-bytes (.length m))
+                   (+ files-sum files)
+                   (if is-delete? data-files (+ data-files files))
+                   (if is-delete? (+ delete-files files) delete-files))))))))
+
+(defn- snapshots-info
+  "Project the table's full snapshot list (newest first) plus aggregate
+   stats. `all-referenced-bytes` is the cumulative `added-files-size`
+   across snapshots (a query-engine-equivalent of `$all_files` SUM);
+   `latest-added-bytes` is what the current snapshot contributed."
+  [^Table table ^Snapshot current]
+  (let [current-id (when current (.snapshotId current))
+        all (vec (.snapshots table))
+        rows (mapv (fn [^Snapshot s]
+                     (let [parent (.parentId s)]
+                       {:snapshot-id     (.snapshotId s)
+                        :parent-id       (when parent (long parent))
+                        :committed-at-ms (.timestampMillis s)
+                        :operation       (.operation s)
+                        :schema-id       (when-let [sid (.schemaId s)] (int sid))
+                        :summary         (into {} (.summary s))
+                        :current?        (= (.snapshotId s) current-id)}))
+                   all)
+        all-referenced (reduce + 0
+                              (keep #(summary-long % "added-files-size") all))]
+    {:snapshots          (vec (sort-by :committed-at-ms (fn [a b] (compare b a)) rows))
+     :snapshot-count     (count all)
+     :all-referenced-bytes (long all-referenced)
+     :latest-added-bytes (or (when current (summary-long current "added-files-size")) 0)}))
+
+(defn table->stats
+  "Compute the full stats bundle for an Iceberg `Table`. `opts` accepts
+   `:small-file-threshold-bytes` (default 32 MiB per the glossary)."
+  ([^Table table]
+   (table->stats table {}))
+  ([^Table table {:keys [small-file-threshold-bytes]
+                  :or   {small-file-threshold-bytes default-small-file-threshold-bytes}}]
+   (let [current (.currentSnapshot table)
+         io      (.io table)
+         file-info (collect-data-files table small-file-threshold-bytes)
+         m-info  (manifests-info table current io)
+         s-info  (snapshots-info table current)
+         current-bytes (long (:total-bytes file-info))]
+     {:latest-added-bytes (:latest-added-bytes s-info)
+      :partitions         (:partitions file-info)
+      :file-formats       (:file-formats file-info)
+      :snapshots          (:snapshots s-info)
+      :metrics
+      {:total-files            (:total-files file-info)
+       :small-files            (:small-files file-info)
+       :total-bytes            (:total-bytes file-info)
+       :small-file-bytes       (:small-file-bytes file-info)
+       :partition-count        (:partition-count file-info)
+       :avg-file-size          (:avg-file-size file-info)
+       :p50-file-size          (:p50-file-size file-info)
+       :data-files             (:data-files m-info)
+       :delete-files           (:delete-files m-info)
+       :manifest-count         (:manifest-count m-info)
+       :avg-files-per-manifest (:avg-files-per-manifest m-info)
+       :total-manifest-bytes   (:total-manifest-bytes m-info)
+       :current-bytes          current-bytes
+       :all-referenced-bytes   (:all-referenced-bytes s-info)
+       :snapshot-count         (:snapshot-count s-info)}})))

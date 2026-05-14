@@ -2,10 +2,14 @@
   "Catalog adapter protocol.
 
    A catalog adapter knows how to discover the namespace/table topology
-   of an Iceberg catalog and resolve a table reference to its current
-   metadata pointer. It does *not* read manifest or data files; that
-   responsibility belongs to a query engine (lakeview.engine) in v1 and
-   to the direct-metadata reader in v2 (DESIGN.md option 1).
+   of an Iceberg catalog, resolve a table reference to its current
+   metadata pointer, and compute the operational metrics each view
+   needs by walking manifests/data files through the Iceberg Java SDK.
+
+   Until issue #90 (the Trino removal) the metric computation lived on
+   a parallel `lakeview.engine` protocol that ran SQL against the
+   customer's query engine. That path is gone; everything runs through
+   the catalog adapter now (DESIGN.md option 1, direct metadata read).
 
    Adapter implementations: REST, Glue, Polaris, Nessie, Unity, Snowflake.
    See DESIGN.md §6.1 for the v1 catalog matrix.")
@@ -51,7 +55,14 @@
      name, files added/deleted, records added, etc.). Backs the
      Snapshots tab (issue #86): the row list comes from the field
      projection here; the click-to-detail stat-card consumes the
-     summary map directly without a second roundtrip."))
+     summary map directly without a second roundtrip.")
+  (compute-table-stats [this table-ref opts]
+    "Walk the table's manifests/data files via the Iceberg Java SDK
+     and return everything the operational views consume:
+     `{:metrics {...} :partitions [...] :file-formats [...]
+       :snapshots [...] :latest-added-bytes N}`. See
+     `lakeview.catalog.iceberg-metrics/table->stats` for the contract.
+     `opts` accepts `:small-file-threshold-bytes` (default 32 MiB)."))
 
 (defn table-ref?
   "Predicate: is `x` a well-formed table reference?"

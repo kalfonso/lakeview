@@ -9,8 +9,6 @@
                                  LAKEVIEW_PROFILE=dev, in which case it
                                  defaults to the docker-compose fixture)
      LAKEVIEW_PROFILE            'dev' enables fixture defaults
-     LAKEVIEW_TRINO_URL          jdbc:trino://... (engine off when absent)
-     LAKEVIEW_TRINO_USER         engine username (default 'lakeview')
      LAKEVIEW_HTTP_PORT          default 8090
      LAKEVIEW_DEV_TOKEN          bearer token enforced on /api/v1
      LAKEVIEW_BOOTSTRAP_PROFILE  'fixture-rest' wires the docker-compose
@@ -66,7 +64,6 @@
                    :s3-secret-key         "test"
                    :s3-path-style-access? true}
    :namespace     ["demo"]
-   :trino-catalog "iceberg"
    :tables        ["customers" "orders" "shipments"]
    :interval-ms   60000})
 
@@ -92,8 +89,6 @@
                        (throw (ex-info
                                "LAKEVIEW_PG_URL is required (set LAKEVIEW_PROFILE=dev to use the fixture default)"
                                {:env-var "LAKEVIEW_PG_URL"})))
-        trino-url  (getenv "LAKEVIEW_TRINO_URL")
-        trino-user (or (getenv "LAKEVIEW_TRINO_USER") "lakeview")
         port       (Integer/parseInt (or (getenv "LAKEVIEW_HTTP_PORT") "8090"))
         bootstrap  (bootstrap-from-profile (getenv "LAKEVIEW_BOOTSTRAP_PROFILE"))
         auto-mig   (let [v (getenv "LAKEVIEW_AUTO_MIGRATE")]
@@ -103,7 +98,6 @@
              :http {:port port :join? false}
              :auth {:dev-token (getenv "LAKEVIEW_DEV_TOKEN")}
              :auto-migrate? auto-mig}
-      trino-url (assoc :engine {:url trino-url :user trino-user})
       bootstrap (assoc :bootstrap bootstrap))))
 
 (defn config

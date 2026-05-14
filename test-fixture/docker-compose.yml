@@ -196,28 +196,6 @@ services:
       retries: 30
       start_period: 30s
 
-  # ---------- Trino (also LakeView's reference query engine) ----------
-
-  trino:
-    image: trinodb/trino:468
-    container_name: trino
-    platform: linux/amd64
-    depends_on:
-      iceberg-rest:
-        condition: service_healthy
-      ministack:
-        condition: service_healthy
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./trino/catalog:/etc/trino/catalog
-    healthcheck:
-      test: trino --execute "SELECT 1" || exit 1
-      interval: 10s
-      timeout: 10s
-      retries: 30
-      start_period: 30s
-
   # ---------- LakeView's own Postgres metadata store ----------
   # Separate from any customer Postgres -- this one only holds
   # LakeView's catalogs/namespaces/tables/scan-runs/metrics rows
@@ -254,16 +232,12 @@ services:
     depends_on:
       iceberg-rest:
         condition: service_healthy
-      trino:
-        condition: service_healthy
       lakeview-pg:
         condition: service_healthy
     ports:
       - "8090:8090"
     environment:
       LAKEVIEW_PG_URL: jdbc:postgresql://lakeview-pg:5432/lakeview?user=lakeview&password=lakeview
-      LAKEVIEW_TRINO_URL: jdbc:trino://trino:8080/iceberg
-      LAKEVIEW_TRINO_USER: lakeview
       LAKEVIEW_HTTP_PORT: "8090"
       LAKEVIEW_BOOTSTRAP_PROFILE: fixture-rest
     healthcheck:

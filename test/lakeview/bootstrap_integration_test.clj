@@ -40,14 +40,13 @@
           _          (migrations/migrate! {:jdbcUrl pg-url})
           tenant-id  (UUID/randomUUID)
           cat-name   (str "fixture-" (subs (str (UUID/randomUUID)) 0 8))
-          spec       {:tenant-id     tenant-id
-                      :name          cat-name
-                      :type          "rest"
-                      :config        {:url "http://iceberg-rest:8181"}
-                      :namespace     ["demo"]
-                      :trino-catalog "iceberg"
-                      :tables        ["customers" "orders" "shipments"]
-                      :interval-ms   30000}
+          spec       {:tenant-id   tenant-id
+                      :name        cat-name
+                      :type        "rest"
+                      :config      {:uri "http://iceberg-rest:8181"}
+                      :namespace   ["demo"]
+                      :tables      ["customers" "orders" "shipments"]
+                      :interval-ms 30000}
           {:keys [catalog-id namespace-id scanner-targets]}
           (bootstrap/bootstrap! datasource spec)]
 
@@ -59,12 +58,13 @@
         (is (= 3 (count scanner-targets)))
         (is (= 3 (count-tables datasource catalog-id))))
 
-      (testing "scanner targets carry the engine table-ref"
+      (testing "scanner targets carry the lakeview catalog name in the table-ref"
         (let [customers (first (filter #(= "customers" (get-in % [:table-ref :table]))
                                        scanner-targets))]
-          (is (= {:catalog "iceberg" :schema "demo" :table "customers"}
+          (is (= {:catalog cat-name :schema "demo" :table "customers"}
                  (:table-ref customers))
-              "engine table-ref uses :trino-catalog, not the lakeview catalog name")
+              "post-#90 the catalog adapter handles every read, so the
+               table-ref carries the lakeview catalog name directly")
           (is (= tenant-id (:tenant-id customers)))
           (is (= catalog-id (:catalog-id customers)))
           (is (integer? (:table-id customers)))
@@ -75,9 +75,9 @@
           (is (= 3 (count scanner-targets)))
           (is (= 3 (count-tables datasource catalog-id))))))))
 
-(deftest ^:integration bootstrap-defaults-trino-catalog-to-lakeview-name
+(deftest ^:integration bootstrap-table-ref-uses-lakeview-catalog-name
   (if (skip?)
-    (println "[skip] bootstrap-integration default-trino -- Postgres unreachable")
+    (println "[skip] bootstrap-integration table-ref -- Postgres unreachable")
     (let [datasource (ds)
           _          (migrations/migrate! {:jdbcUrl pg-url})
           tenant-id  (UUID/randomUUID)
@@ -91,4 +91,5 @@
                                  :namespace ["demo"]
                                  :tables    ["customers"]})]
       (is (= cat-name (get-in (first scanner-targets) [:table-ref :catalog]))
-          "without :trino-catalog, the engine table-ref uses :name"))))
+          "the table-ref carries the lakeview catalog name -- post-#90
+           the catalog adapter is the only data path"))))

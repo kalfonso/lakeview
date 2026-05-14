@@ -14,7 +14,6 @@ trimmed to the services LakeView needs.
 | `ministack` | 4566 | S3 emulator (warehouse bucket) |
 | `iceberg-rest` | 8181 | `apache/iceberg-rest-fixture` REST catalog |
 | `kafka-connect` | 8083 | Hosts `iceberg-kafka-connect` sinks |
-| `trino` | 8080 | Reference engine; also LakeView's own query engine target |
 | `lakeview-pg` | 5432 | Postgres 16 -- LakeView's metadata store (catalogs/tables/scan-runs/metrics) |
 | `lakeview` | 8090 | LakeView REST API + Health UI, bootstrapped against the iceberg-rest catalog |
 | `moto-glue` | 4567 | Glue API emulator via [moto](https://github.com/getmoto/moto) (opt-in: `make fixture-up-glue`) |
@@ -43,7 +42,7 @@ To bring up the full lakehouse + LakeView (REST API + Health UI) and
 have everything pre-wired against the iceberg-rest catalog, use:
 
 ```bash
-make ui-up CONTAINER_CMD=podman           # builds the lakeview image and starts pg + iceberg-rest + trino + lakeview
+make ui-up CONTAINER_CMD=podman           # builds the lakeview image and starts pg + iceberg-rest + lakeview
 make fixture-generate DURATION=60         # seed snapshots so the Health tab has something to render
 open http://localhost:8090/               # Health UI auto-loads `iceberg-rest.demo.customers`
 ```
@@ -79,21 +78,12 @@ make fixture-down        # stop containers, keep volumes
 make fixture-clean       # stop, remove volumes, drop the .venv
 ```
 
-Open a Trino shell against the live tables:
-
-```bash
-make fixture-trino
-trino> SHOW SCHEMAS FROM iceberg;
-trino> SELECT * FROM iceberg.demo.customers$snapshots;
-```
-
 Run the stack under podman instead of docker by setting `CONTAINER_CMD`
 on any fixture target:
 
 ```bash
 make fixture-up CONTAINER_CMD=podman
 make fixture-verify CONTAINER_CMD=podman
-make fixture-trino  CONTAINER_CMD=podman
 ```
 
 The default is `docker`; both `<cmd> compose` and `<cmd> exec` paths in
@@ -110,8 +100,9 @@ talk to the fixture over HTTP, so the CLI choice is invisible to them.
 
 `scripts/create_iceberg_tables.py` pre-creates `demo.customers`,
 `demo.orders`, `demo.shipments` partitioned by `kafka_metadata.timestamp`
-(day) -- struct partitioning is unsupported by Trino DDL, so we drive
-table creation through PyIceberg.
+(day) -- the Iceberg sink's auto-create path doesn't handle nested-
+struct partition transforms, so we drive table creation through
+PyIceberg.
 
 The Iceberg sink connectors under `connectors/` write into those three
 tables with `iceberg.tables.evolve-schema-enabled=true`, so each run
@@ -145,14 +136,16 @@ table fixture through the full LakeView stack. This compose file IS
 that fixture. Slice 1 (Table health) runs:
 
 ```
-catalog: iceberg-rest @ http://localhost:8181
-engine:  trino @ http://localhost:8080  (catalog: iceberg)
+catalog: iceberg-rest @ http://localhost:8181 (via the Iceberg Java SDK)
 table:   demo.customers (or demo.orders / demo.shipments)
 ```
 
-Subsequent slices reuse the same stack -- the snapshot history grows
-naturally as `khaos` keeps producing, which is what view 2 (Change
-timeline) and view 4 (Maintenance debt) need.
+Post-issue-#90 there is no separate query engine: every operational
+view (health, storage, timeline, schema, snapshots) comes off
+manifest + data-file metadata via the Iceberg Java library. Subsequent
+slices reuse the same stack -- the snapshot history grows naturally
+as `khaos` keeps producing, which is what view 2 (Change timeline)
+and view 4 (Maintenance debt) need.
 
 ## Endpoints cheat-sheet
 
@@ -165,10 +158,6 @@ curl http://localhost:8181/v1/namespaces
 curl http://localhost:8083/connectors
 curl http://localhost:8083/connectors/iceberg-sink-customers/status
 
-# Trino metadata views
-docker exec trino trino --execute \
-  "SELECT * FROM iceberg.demo.customers\$snapshots ORDER BY committed_at DESC LIMIT 5"
-
 # S3 warehouse
 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test \
   aws --endpoint-url=http://localhost:4566 s3 ls s3://warehouse/ --recursive
@@ -180,5 +169,4 @@ Pinned to match the upstream demo so the maven build stays reproducible:
 
 - Kafka / Connect / Schema Registry: `confluentinc/cp-* 7.7.8`
 - Iceberg: 1.10.1 (REST fixture: latest)
-- Trino: 468
 - ministack: latest

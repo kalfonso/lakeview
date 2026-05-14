@@ -109,17 +109,6 @@
       (string? v) (try (ljson/read v) (catch Exception _ {}))
       :else                          {})))
 
-(defn- engine-catalog-name
-  "Resolve the catalog name to use in engine SQL. Bootstrap stores
-   `:trino_catalog` in `catalogs.config` for cases where the lakeview
-   name and the Trino-side JDBC catalog id differ (see issue #79;
-   the docker fixture has `iceberg-rest` as the lakeview name and
-   `iceberg` as the Trino catalog). Falls back to the lakeview name
-   when not present."
-  [cat]
-  (or (:trino_catalog (catalog-config cat))
-      (:name cat)))
-
 (defn- ->table-ref
   "Compose the canonical table_ref string used in `tables.table_ref`."
   [{:keys [catalog schema table]}]
@@ -339,44 +328,11 @@
       (> n max-top-partitions)   max-top-partitions
       :else                      n)))
 
-(defn- storage-handler [{::keys [datasource engine]}]
-  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
-    (let [cat            (find-catalog datasource catalog-id)
-          [schema table] (split-schema-table table-ident)
-          top-n          (parse-top-partitions (query-param req "top-partitions"))]
-      (cond
-        (or (nil? schema) (nil? table))
-        (problem {:status 400 :title "Invalid table identifier"
-                  :detail (str "Expected `schema.table`, got `" table-ident "`.")
-                  :instance (:uri req)})
-
-        (nil? cat)
-        (problem {:status 404 :title "Catalog not found"
-                  :detail (str "Catalog '" catalog-id "' is not registered.")
-                  :instance (:uri req)})
-
-        (nil? engine)
-        ;; Storage view 3 live-computes via the engine. A deployment
-        ;; without a configured engine cannot serve this endpoint.
-        (problem {:status 503 :title "Engine unavailable"
-                  :detail "Storage view requires a configured query engine."
-                  :instance (:uri req)})
-
-        :else
-        (let [;; Engine SQL uses the Trino-side catalog id (e.g.
-              ;; `iceberg`); the URL uses the lakeview name (e.g.
-              ;; `iceberg-rest`). The response carries the lakeview
-              ;; name so the client URL round-trips.
-              engine-tref {:catalog (engine-catalog-name cat)
-                           :schema  schema :table table}
-              tref        {:catalog (:name cat) :schema schema :table table}]
-          (json-response (-> (views/storage-view engine engine-tref top-n)
-                             (assoc :table-ref tref))))))))
-
 (defn default-catalog-opener
-  "Built-in catalog opener used by the schema endpoint when the deps
-   map does not supply one. Reads the catalog row's `:type` + `:config`
-   JSONB and returns a `Closeable` `lakeview.catalog/CatalogAdapter`.
+  "Built-in catalog opener used by every catalog-backed endpoint when
+   the deps map does not supply one. Reads the catalog row's `:type`
+   + `:config` JSONB and returns a `Closeable`
+   `lakeview.catalog/CatalogAdapter` via the Iceberg Java SDK.
 
    Per request: open, use, close. Iceberg's `RESTCatalog`/`GlueCatalog`
    are cheap to construct (HTTP client setup); caching can land later
@@ -388,6 +344,38 @@
       "glue" (glue/open cfg)
       (throw (ex-info (str "unsupported catalog type: " (pr-str (:type cat)))
                       {:type (:type cat) :name (:name cat)})))))
+
+(defn- storage-handler [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)
+            top-n          (parse-top-partitions (query-param req "top-partitions"))]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
+
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (json-response (-> (views/storage-view adapter tref top-n)
+                                     (assoc :table-ref tref)))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "storage-handler: failed to load %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
 
 (defn- schema-handler [{::keys [datasource catalog-opener]}]
   (let [open (or catalog-opener default-catalog-opener)]
@@ -540,7 +528,7 @@
    that the catalog list (which leaks registered catalog names) is gated
    by the same auth check as the per-table health endpoint. `/healthz`
    and the static UI sit outside the gate by design."
-  [{:keys [datasource engine auth catalog-opener] :as deps}]
+  [{:keys [datasource auth catalog-opener] :as deps}]
   (ring/router
    [["/healthz" {:get (healthz-handler deps)}]
     ["/" {:get (index-handler deps)}]
@@ -564,10 +552,12 @@
       {:get (trend-handler {::datasource datasource})}]
      ["/catalogs/:catalog-id/tables/:table-ident/timeline"
       {:get (timeline-handler {::datasource datasource})}]
-     ;; /storage live-computes via the engine -- it does not read from
-     ;; the persisted metrics store. Issue #79.
+     ;; /storage live-computes via the catalog adapter (Iceberg Java
+     ;; SDK). Post-#90 there is no separate engine: every view comes
+     ;; off manifests + data-file metadata.
      ["/catalogs/:catalog-id/tables/:table-ident/storage"
-      {:get (storage-handler {::datasource datasource ::engine engine})}]
+      {:get (storage-handler {::datasource     datasource
+                              ::catalog-opener catalog-opener})}]
      ;; /schema loads the table through the catalog adapter (Iceberg
      ;; Java SDK). Independent of the query engine -- the field list +
      ;; types come straight from the Iceberg metadata.json. Issue #81.

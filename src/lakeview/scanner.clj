@@ -16,6 +16,7 @@
             [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
+            [lakeview.catalog :as cat]
             [lakeview.persistence :as p]
             [lakeview.views :as views]))
 
@@ -52,13 +53,25 @@
            conn
            ["SELECT pg_advisory_unlock(?, ?)" k1 k2]))))))
 
+(defn- engine-id-from
+  "Pre-#90 we recorded the JDBC engine id (e.g. `:trino`) on each
+   scan-run row. Post-#90 every scan goes through the catalog adapter
+   (Iceberg SDK), so the id is the adapter's catalog-id. Fall back to
+   the explicit `:engine-id` when callers want to override (mostly tests)."
+  [{:keys [engine-id catalog]}]
+  (or engine-id
+      (when catalog
+        (let [eid (cat/catalog-id catalog)]
+          (if (keyword? eid) (name eid) (str eid))))
+      "iceberg-sdk"))
+
 (defn scan-once!
   "Run one scan cycle for `table-ref`, end-to-end:
 
      1. open a Postgres connection
      2. acquire `pg_try_advisory_lock(catalog-id, table-id)`
      3. start a scan-run row
-     4. invoke `views/health-view` through the engine
+     4. invoke `views/health-view` through the catalog adapter
      5. persist the result via `write-health-metrics!`
      6. mark the scan-run completed (or failed)
      7. release the lock
@@ -67,7 +80,7 @@
      {:status :ok      :scan-run-id ...}
      {:status :skipped :reason :advisory-lock-busy}
      {:status :failed  :error <ex-info>}"
-  [{:keys [datasource engine tenant-id catalog-id table-id table-ref]}]
+  [{:keys [datasource catalog tenant-id catalog-id table-id table-ref] :as cfg}]
   (let [conn (jdbc/get-connection datasource)]
     (try
       (with-advisory-lock
@@ -77,12 +90,11 @@
                                        {:tenant-id tenant-id
                                         :table-id  table-id
                                         :catalog-id catalog-id
-                                        :engine-id  (let [eid (:id engine)]
-                                                      (if (keyword? eid) (name eid) (str eid)))
+                                        :engine-id  (engine-id-from cfg)
                                         :scan-kind  "table-health"
-                                        :acquisition-mode "query-engine"})]
+                                        :acquisition-mode "direct-metadata"})]
             (try
-              (let [view (views/health-view engine table-ref)
+              (let [view (views/health-view catalog table-ref)
                     res  (p/write-health-metrics!
                           conn
                           {:table-id table-id
@@ -118,19 +130,14 @@
 
      1. acquire `pg_try_advisory_lock(-catalog-id, table-id)`
      2. start a `scan_kind = 'timeline'` row
-     3. invoke `views/timeline-view` through the engine
+     3. invoke `views/timeline-view` through the catalog adapter
      4. upsert the rows via `persistence/upsert-snapshots!`
      5. mark the scan-run completed (or failed)
 
-   Returns one of:
-     {:status :ok      :scan-run-id ... :rows-written N}
-     {:status :skipped :reason :advisory-lock-busy}
-     {:status :failed  :error <ex-info>}
-
-   `:days` defaults to 30 and bounds the snapshot window the engine
-   query asks for. `rows-written` reflects newly inserted rows --
-   re-running an idempotent scan returns 0."
-  [{:keys [datasource engine tenant-id catalog-id table-id table-ref days]
+   `:days` defaults to 30 and bounds the snapshot window. The window is
+   client-side now (post-#90 the catalog adapter returns the full
+   snapshot list and `timeline-view` filters it)."
+  [{:keys [datasource catalog tenant-id catalog-id table-id table-ref days] :as cfg
     :or   {days 30}}]
   (let [conn (jdbc/get-connection datasource)]
     (try
@@ -141,12 +148,11 @@
                                        {:tenant-id  tenant-id
                                         :table-id   table-id
                                         :catalog-id catalog-id
-                                        :engine-id  (let [eid (:id engine)]
-                                                      (if (keyword? eid) (name eid) (str eid)))
+                                        :engine-id  (engine-id-from cfg)
                                         :scan-kind  "timeline"
-                                        :acquisition-mode "query-engine"})]
+                                        :acquisition-mode "direct-metadata"})]
             (try
-              (let [view (views/timeline-view engine table-ref days)
+              (let [view (views/timeline-view catalog table-ref days)
                     res  (p/upsert-snapshots! conn
                                               {:table-id table-id
                                                :rows (:snapshots view)})]
@@ -173,7 +179,7 @@
 
    Config:
      :datasource    next.jdbc datasource for Postgres
-     :engine        a `lakeview.engine/QueryEngine`
+     :catalog       a `lakeview.catalog/CatalogAdapter` (Iceberg SDK)
      :tenant-id     UUID
      :catalog-id    BIGINT primary key in `catalogs`
      :table-id      BIGINT primary key in `tables`
@@ -184,10 +190,10 @@
      :interval-ms   default 300_000 ms = 5 min
      :on-tick       optional fn called with each scan result
 
-   The scan-fn runs blocking JDBC + Trino I/O. Running it inline on a
-   `core.async` go-loop dispatch thread would tie up one of the (small)
-   default dispatch pool threads for the duration of the scan. We
-   therefore offload each tick to `a/thread`.
+   The scan-fn runs blocking JDBC + Iceberg manifest I/O. Running it
+   inline on a `core.async` go-loop dispatch thread would tie up one
+   of the (small) default dispatch pool threads for the duration of
+   the scan. We therefore offload each tick to `a/thread`.
 
    Returns {:stop! (fn []) :stopped (promise)}."
   [{:keys [interval-ms on-tick scan-fn]

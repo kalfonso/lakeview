@@ -1,73 +1,64 @@
 (ns lakeview.views
-  "Composes a CatalogAdapter, a QueryEngine and the SQL templates into
-   the five PRD operational views.
+  "Composes a CatalogAdapter into the five PRD operational views.
 
-   Each view function takes the engine + a table-ref (or seq of them) and
-   returns a plain Clojure map ready for the REST API layer to serialize.
-   Side effects are limited to `engine/execute-sql` calls; everything else
-   is pure data transformation.
+   Each view function takes the adapter + a table-ref (or seq of them)
+   and returns a plain Clojure map ready for the REST API layer to
+   serialize. Side effects are limited to catalog protocol calls
+   (Iceberg Java SDK underneath); everything else is pure data
+   transformation.
+
+   Trino + the parallel query-engine path are gone (issue #90). All
+   metrics are derived from manifests/data files via the catalog
+   adapter's `compute-table-stats` method, which feeds the existing
+   health scorer, the storage panel, the debt ranking, and the
+   timeline.
 
    View map: PRD §6.3
      1. table-health        -> health-view
      2. change-timeline     -> timeline-view
      3. storage-size        -> storage-view
      4. maintenance-debt    -> debt-view
-     5. schema-evolution    -> schema-view"
-  (:require [lakeview.engine :as engine]
+     5. schema-evolution    -> schema-view / current-schema-view"
+  (:require [lakeview.catalog :as catalog]
             [lakeview.health :as health]
-            [lakeview.catalog :as catalog]
-            [lakeview.timeline :as timeline]
-            [lakeview.sql.trino :as trino]))
-
-(defn- one-row
-  "Run `sql` and return the first row, or an empty map if no rows."
-  [eng sql]
-  (or (first (engine/execute-sql eng sql)) {}))
+            [lakeview.timeline :as timeline]))
 
 (defn- num0
   "Normalize a possibly-nil numeric value to 0."
   [x]
   (or x 0))
 
-(defn- merge-metrics
-  "Merge raw row maps from the metric queries into the keyword shape
-   the health scorer expects. Source rows use snake_case; output uses
-   kebab-case."
-  [files-row delete-row manifest-row current-row referenced-row]
-  {:total-files            (num0 (:total_files files-row))
-   :small-files            (num0 (:small_files files-row))
-   :total-bytes            (num0 (:total_bytes files-row))
-   :small-file-bytes       (num0 (:small_file_bytes files-row))
-   :partition-count        (num0 (:partition_count files-row))
-   :avg-file-size          (num0 (:avg_file_size files-row))
-   :p50-file-size          (num0 (:p50_file_size files-row))
-   :data-files             (num0 (:data_files delete-row))
-   :delete-files           (num0 (:delete_files delete-row))
-   :manifest-count         (num0 (:manifest_count manifest-row))
-   :avg-files-per-manifest (num0 (:avg_files_per_manifest manifest-row))
-   :total-manifest-bytes   (num0 (:total_manifest_bytes manifest-row))
-   :current-bytes          (num0 (:current_bytes current-row))
-   :all-referenced-bytes   (num0 (:all_referenced_bytes referenced-row))
-   :snapshot-count         (num0 (:snapshot_count referenced-row))})
+(def ^:private metric-keys
+  [:total-files :small-files :total-bytes :small-file-bytes
+   :partition-count :avg-file-size :p50-file-size
+   :data-files :delete-files
+   :manifest-count :avg-files-per-manifest :total-manifest-bytes
+   :current-bytes :all-referenced-bytes :snapshot-count])
+
+(defn- normalize-metrics
+  "Fill in default zeros for any metric the adapter didn't surface.
+   Keeps the wire shape stable so the UI can rely on every key being
+   numeric."
+  [m]
+  (reduce (fn [acc k]
+            (if (contains? acc k) acc (assoc acc k 0)))
+          (or m {})
+          metric-keys))
 
 (defn collect-metrics
-  "Run the four metric queries against `eng` for `table-ref` and return
-   the merged metrics map ready for the health scorer."
-  [eng table-ref]
-  (merge-metrics
-   (one-row eng (trino/table-health-sql table-ref))
-   (one-row eng (trino/delete-file-count-sql table-ref))
-   (one-row eng (trino/manifest-health-sql table-ref))
-   (one-row eng (trino/current-storage-bytes-sql table-ref))
-   (one-row eng (trino/all-referenced-bytes-sql table-ref))))
+  "Snapshot the metrics map for `table-ref` via the catalog adapter.
+   Mirrors the shape the health scorer + debt ranker consume."
+  [cat table-ref]
+  (let [stats (catalog/compute-table-stats cat table-ref {})]
+    (normalize-metrics (:metrics stats))))
 
 (defn health-view
   "PRD view 1: table health.
 
    Returns {:table-ref :metrics :health} where :health is the scorer
    output (overall :score plus per-component breakdown)."
-  [eng table-ref]
-  (let [metrics (collect-metrics eng table-ref)]
+  [cat table-ref]
+  (let [metrics (collect-metrics cat table-ref)]
     {:table-ref table-ref
      :metrics   metrics
      :health    (health/score-table metrics)}))
@@ -77,10 +68,31 @@
 
    Snapshot history for the last `days` days plus derived analytics:
    per-day churn, operation/engine mix, and schema-id transitions.
-   Raw rows are returned newest-first under :snapshots so the UI can
-   render either the timeline or the summary panels."
-  [eng table-ref days]
-  (let [rows (engine/execute-sql eng (trino/snapshot-timeline-sql table-ref days))]
+   Raw rows are returned newest-first under `:snapshots` so the UI
+   can render either the timeline or the summary panels.
+
+   Snapshot rows are projected from the Iceberg summary map into the
+   shape the timeline analyzer expects (issue #90 used to depend on
+   `lakeview.sql.trino/snapshot-timeline-sql` for this projection;
+   the keys below mirror that contract)."
+  [cat table-ref days]
+  (let [cutoff-ms (- (System/currentTimeMillis) (* (long days) 86400000))
+        snaps (filter (fn [s] (>= (long (:committed-at-ms s)) cutoff-ms))
+                      (catalog/list-snapshots cat table-ref))
+        ->row (fn [s]
+                (let [sum (:summary s)
+                      get-long (fn [k] (some-> (get sum k) Long/parseLong))]
+                  {:snapshot_id       (:snapshot-id s)
+                   :parent_id         (:parent-id s)
+                   :committed_at      (.toString (java.time.Instant/ofEpochMilli
+                                                  (long (:committed-at-ms s))))
+                   :operation         (:operation s)
+                   :files_added       (get-long "added-data-files")
+                   :files_deleted     (get-long "deleted-data-files")
+                   :total_bytes_after (get-long "total-files-size")
+                   :engine            (get sum "engine-name")
+                   :schema_id         (:schema-id s)}))
+        rows (mapv ->row snaps)]
     {:table-ref table-ref
      :days      days
      :snapshots rows
@@ -97,58 +109,38 @@
 
    `:time-travel-bytes` is cumulative `added-files-size` across all
    snapshots minus the latest snapshot's contribution -- the
-   `size of snapshot history` (issue #79 follow-up). Strict on-disk
-   time-travel cost (bytes you'd reclaim by expiring snapshots) needs
-   manifest-walk data the query-engine path does not have; the v2
-   direct-metadata-read path will compute it precisely."
-  [eng table-ref top-partitions]
-  (let [current     (one-row eng (trino/current-storage-bytes-sql table-ref))
-        referenced  (one-row eng (trino/all-referenced-bytes-sql table-ref))
-        latest      (one-row eng (trino/latest-snapshot-added-bytes-sql table-ref))
-        cur-bytes   (num0 (:current_bytes current))
-        all-bytes   (num0 (:all_referenced_bytes referenced))
-        last-added  (num0 (:latest_added latest))
-        formats     (engine/execute-sql eng (trino/file-format-sql table-ref))]
+   `size of snapshot history` (issue #79 follow-up)."
+  [cat table-ref top-partitions]
+  (let [stats      (catalog/compute-table-stats cat table-ref {})
+        metrics    (:metrics stats)
+        cur-bytes  (num0 (:current-bytes metrics))
+        all-bytes  (num0 (:all-referenced-bytes metrics))
+        last-added (num0 (:latest-added-bytes stats))]
     {:table-ref            table-ref
      :current-bytes        cur-bytes
      :all-referenced-bytes all-bytes
      :time-travel-bytes    (max 0 (- all-bytes last-added))
      :bloat-multiplier     (if (zero? cur-bytes) 1.0 (/ all-bytes (double cur-bytes)))
-     :snapshot-count       (num0 (:snapshot_count referenced))
-     :partitions           (mapv
-                            (fn [r]
-                              ;; Trino returns the `partition` column
-                              ;; as a `io.trino.jdbc.Row` tuple that
-                              ;; Jackson cannot serialize. Coerce to
-                              ;; a string -- the UI renders it as a
-                              ;; mono label regardless of the internal
-                              ;; tuple shape.
-                              (update r :partition str))
-                            (engine/execute-sql
-                             eng
-                             (trino/partition-cost-sql table-ref top-partitions)))
-     :file-formats         (mapv (fn [r]
-                                   {:file-format (:file_format r)
-                                    :files       (num0 (:files r))
-                                    :bytes       (num0 (:bytes r))})
-                                 formats)}))
+     :snapshot-count       (num0 (:snapshot-count metrics))
+     :partitions           (vec (take top-partitions (:partitions stats)))
+     :file-formats         (vec (:file-formats stats))}))
 
 (defn debt-view
   "PRD view 4: maintenance-debt prioritization.
 
    Score every table-ref in `table-refs`, sort by lowest health score
    first. Caller may further trim to a top-N for UI display."
-  [eng table-refs]
+  [cat table-refs]
   (->> table-refs
-       (map (fn [tr] {:table-ref tr :metrics (collect-metrics eng tr)}))
+       (map (fn [tr] {:table-ref tr :metrics (collect-metrics cat tr)}))
        health/rank-debt))
 
 (defn current-schema-view
   "Current-state field list for the Schema tab (issue #81).
 
-   Loads the table through the catalog adapter -- which goes via the
-   Iceberg Java SDK -- so the field list and types come from the
-   Iceberg metadata itself, not a query engine's vocabulary. Output:
+   Loads the table through the catalog adapter (Iceberg Java SDK) so
+   the field list and types come from the Iceberg metadata itself.
+   Output:
 
      {:table-ref ...
       :schema-id N
@@ -176,17 +168,11 @@
   "Snapshots tab data (issue #86).
 
    Reads the table's snapshot list through the catalog adapter
-   (Iceberg Java SDK -- no engine in the path) and returns
+   (Iceberg Java SDK) and returns
    `{:table-ref ...
      :current-snapshot-id S|nil
      :snapshots [{:snapshot-id :parent-id :committed-at-ms :operation
-                  :schema-id :summary :current?} ...]}`.
-
-   `:snapshot-id` and `:parent-id` are stringified before they leave
-   this function so the UI does not lose precision when JS parses them.
-   `:summary` is the verbatim Iceberg Snapshot summary map so the
-   click-to-detail stat-card can render the key/value pairs without
-   another roundtrip."
+                  :schema-id :summary :current?} ...]}`."
   [cat table-ref]
   {:table-ref           table-ref
    :current-snapshot-id (when-let [s (:snapshot-id (catalog/current-snapshot cat table-ref))]
@@ -197,11 +183,11 @@
 (defn namespaces-view
   "Catalog-tree data for the sidebar (issue #87).
 
-   Returns `{:catalog id :namespaces [{:name S :tables [S ...]} ...]}`,
-   reading through the catalog adapter (Iceberg Java SDK). Single-level
-   namespaces only -- hierarchical namespaces are a separate feature.
-   Order of namespaces and tables mirrors the adapter's iteration order
-   so the catalog's own sort preference flows through to the UI."
+   Returns `{:catalog id :namespaces [{:name S :tables [S ...]} ...]}`.
+   Single-level namespaces only -- hierarchical namespaces are a
+   separate feature. Order of namespaces and tables mirrors the
+   adapter's iteration order so the catalog's own sort preference
+   flows through to the UI."
   [cat]
   {:catalog    (catalog/catalog-id cat)
    :namespaces (mapv (fn [ns-segments]
@@ -210,14 +196,29 @@
                      (catalog/list-namespaces cat))})
 
 (defn schema-view
-  "PRD view 5: schema evolution.
+  "PRD view 5: schema evolution (legacy).
 
    Distinct schema IDs observed in snapshot history (oldest first) plus
    the current schema metadata pointer from the catalog. Full per-schema
-   diff requires Iceberg Java `loadTable` and is deferred to v2."
-  [cat eng table-ref]
-  (let [rows         (engine/execute-sql eng (trino/distinct-schema-ids-sql table-ref))
-        schema-ids   (mapv :schema_id rows)
+   diff requires Iceberg Java `loadTable` and is deferred to v2.
+
+   Pre-issue-#90 this called a Trino-side `distinct-schema-ids-sql`;
+   it now derives the list from the same snapshot stream the Snapshots
+   tab uses."
+  [cat table-ref]
+  (let [snaps        (catalog/list-snapshots cat table-ref)
+        ;; Distinct schema-ids, ordered by earliest committed_at.
+        seen         (sort-by val
+                              (reduce (fn [m s]
+                                        (let [sid (:schema-id s)]
+                                          (cond
+                                            (nil? sid)        m
+                                            (contains? m sid) m
+                                            :else
+                                            (assoc m sid (:committed-at-ms s)))))
+                                      {}
+                                      (sort-by :committed-at-ms snaps)))
+        schema-ids   (mapv first seen)
         current      (catalog/current-snapshot cat table-ref)
         current-meta (catalog/load-table-metadata cat table-ref)]
     {:table-ref         table-ref

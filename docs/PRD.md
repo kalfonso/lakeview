@@ -7,7 +7,7 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 ### In scope (v1)
 
 - Catalog discovery and registration: REST (Glue, Polaris, Nessie, generic), AWS Glue, Unity Catalog (Databricks-hosted and OSS).  
-- Query engine connectors: Trino (reference dialect), Athena, Snowflake, Apache Spark. Databricks SQL deferred to v2 alongside direct-metadata-read mode (Unity Catalog interaction and metadata-vs-data DCL parity); DuckDB deferred pending metadata-view exposure (see `docs/connector-duckdb-review.md`).  
+- Direct metadata read via the Iceberg Java SDK (DESIGN.md option 1) is the v1 data path. No customer query engine is required. Optional engine-polling adapters (Trino, Athena, Snowflake, Apache Spark) are deferred to v2+ for customers who prefer not to grant LakeView storage-prefix access. (Pre-#90 the design pinned Option 2 polling Trino; that path was removed in May 2026 -- see DESIGN.md for the why.)  
 - Five operational views (see [The five views](#the-five-views) below).  
 - Streaming correlation: when Kpow and Flex are present in the same network, enrich Iceberg table views with upstream Kafka topic and Flink job context.  
 - REST API matching Kpow conventions.  

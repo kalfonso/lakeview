@@ -357,47 +357,69 @@
 
 ;; ----- Storage tab (#79) -----------------------------------------------
 
-(def ^:private storage-engine
-  "Scripted engine with canned rows for the queries `views/storage-view`
-   issues. Needle order: most specific first. `LIMIT 1` wins over
-   `added-files-size` so the latest-added probe routes correctly."
-  (td/scripted-engine
-   [["LIMIT 1"
-     [{:latest_added 5000000000}]]
-    ["added-files-size"
-     [{:all_referenced_bytes 612000000000 :snapshot_count 87}]]
-    ["AS current_bytes"
-     [{:current_bytes 410000000000}]]
-    ["GROUP BY partition"
-     [{:partition "{\"day\":\"2026-04-29\"}" :partition_bytes 14000000000
-       :partition_records 90123456 :partition_files 312}
-      {:partition "{\"day\":\"2026-04-28\"}" :partition_bytes 12000000000
-       :partition_records 80000000 :partition_files 280}]]
-    ["GROUP BY file_format"
-     [{:file_format "PARQUET" :files 14000 :bytes 410000000000}
-      {:file_format "ORC"     :files   429 :bytes  246000000000}]]]))
+(def ^:private demo-customers-tref
+  {:catalog "iceberg-rest" :schema "demo" :table "customers"})
+
+(defn- closeable-static-catalog
+  "Build a Closeable wrapper around a static-catalog double so the
+   handlers' `(.close adapter)` works."
+  [{:keys [schema-payload schema-json snapshots current-snap stats]}]
+  (let [inner (td/static-catalog
+               {:id                 "iceberg-rest"
+                :schema-by-ref      {demo-customers-tref schema-payload}
+                :schema-json-by-ref {demo-customers-tref schema-json}
+                :snapshots-by-ref   {demo-customers-tref (or snapshots [])}
+                :snapshot-by-ref    {demo-customers-tref current-snap}
+                :stats-by-ref       {demo-customers-tref stats}})]
+    (reify
+      catalog/CatalogAdapter
+      (catalog-id [_] (catalog/catalog-id inner))
+      (list-namespaces [_] (catalog/list-namespaces inner))
+      (list-tables [_ ns] (catalog/list-tables inner ns))
+      (current-snapshot [_ tref] (catalog/current-snapshot inner tref))
+      (load-table-metadata [_ tref] (catalog/load-table-metadata inner tref))
+      (load-table-schema [_ tref] (catalog/load-table-schema inner tref))
+      (load-table-schema-json [_ tref] (catalog/load-table-schema-json inner tref))
+      (list-snapshots [_ tref] (catalog/list-snapshots inner tref))
+      (compute-table-stats [_ tref opts] (catalog/compute-table-stats inner tref opts))
+      java.io.Closeable
+      (close [_] nil))))
+
+(def ^:private storage-stats
+  {:metrics            {:current-bytes        410000000000
+                        :all-referenced-bytes 612000000000
+                        :snapshot-count       87}
+   :latest-added-bytes 5000000000
+   :partitions         [{:partition "day=2026-04-29" :files 312
+                         :bytes 14000000000 :records 90123456}
+                        {:partition "day=2026-04-28" :files 280
+                         :bytes 12000000000 :records 80000000}]
+   :file-formats       [{:file-format "PARQUET" :files 14000
+                         :bytes 410000000000}
+                        {:file-format "ORC"     :files 429
+                         :bytes 246000000000}]})
 
 (deftest ^:unit storage-endpoint-shape
   ;; docs/API.md §4.3 ground truth. The handler resolves the catalog,
-  ;; hands the engine to `views/storage-view`, and returns the live
-  ;; result. Live-compute (no PG cache) is the v1 acquisition path
-  ;; for storage; persistence is a documented follow-up.
+  ;; opens an Iceberg-SDK-backed adapter, and renders the live storage
+  ;; view (#90: no Trino in the path).
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
         stub (stub-ds {#"FROM catalogs" catalog-row})
-        h    (api/handler {:datasource stub :auth {} :engine storage-engine})]
+        adapter (closeable-static-catalog {:stats storage-stats})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] adapter)})]
     (with-stub stub
       (fn []
         (let [r    (h {:request-method :get
                        :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/storage"})
               body (ljson/read (:body r))]
           (is (= 200 (:status r)) (str "body=" (:body r)))
-          (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
-                 (:table-ref body)))
-          (testing "top-level byte numbers from the engine"
+          (is (= demo-customers-tref (:table-ref body)))
+          (testing "top-level byte numbers come from the adapter stats"
             (is (= 410000000000 (:current-bytes body)))
             (is (= 612000000000 (:all-referenced-bytes body)))
             (is (= (- 612000000000 5000000000) (:time-travel-bytes body))
-                "time-travel = SUM(added-files-size) - latest_added (issue #79 fix)"))
+                "time-travel = all-referenced - latest-added (issue #79 contract)"))
           (testing "partitions list is populated"
             (is (= 2 (count (:partitions body)))))
           (testing "file-formats sorted by bytes desc"
@@ -408,7 +430,9 @@
 (deftest ^:unit storage-endpoint-clamps-top-partitions
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
         stub (stub-ds {#"FROM catalogs" catalog-row})
-        h    (api/handler {:datasource stub :auth {} :engine storage-engine})
+        adapter (closeable-static-catalog {:stats storage-stats})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] adapter)})
         call (fn [qs]
                (h {:request-method :get
                    :uri          "/api/v1/catalogs/iceberg-rest/tables/demo.customers/storage"
@@ -427,7 +451,8 @@
 
 (deftest ^:unit storage-endpoint-404-when-catalog-missing
   (let [stub (stub-ds {#"FROM catalogs" nil})
-        h    (api/handler {:datasource stub :auth {} :engine storage-engine})]
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] nil)})]
     (with-stub stub
       (fn []
         (let [r (h {:request-method :get
@@ -438,36 +463,6 @@
 
 ;; ----- Schema tab (#81) -----------------------------------------------
 
-(def ^:private demo-customers-tref
-  {:catalog "iceberg-rest" :schema "demo" :table "customers"})
-
-(defn- closeable-static-catalog
-  "Build a Closeable wrapper around a static-catalog double so the
-   schema-handler's `(.close adapter)` works."
-  ([schema-payload]
-   (closeable-static-catalog schema-payload nil nil nil))
-  ([schema-payload schema-json]
-   (closeable-static-catalog schema-payload schema-json nil nil))
-  ([schema-payload schema-json snapshots current-snap]
-  (let [inner (td/static-catalog
-               {:id                 "iceberg-rest"
-                :schema-by-ref      {demo-customers-tref schema-payload}
-                :schema-json-by-ref {demo-customers-tref schema-json}
-                :snapshots-by-ref   {demo-customers-tref (or snapshots [])}
-                :snapshot-by-ref    {demo-customers-tref current-snap}})]
-    (reify
-      catalog/CatalogAdapter
-      (catalog-id [_] (catalog/catalog-id inner))
-      (list-namespaces [_] (catalog/list-namespaces inner))
-      (list-tables [_ ns] (catalog/list-tables inner ns))
-      (current-snapshot [_ tref] (catalog/current-snapshot inner tref))
-      (load-table-metadata [_ tref] (catalog/load-table-metadata inner tref))
-      (load-table-schema [_ tref] (catalog/load-table-schema inner tref))
-      (load-table-schema-json [_ tref] (catalog/load-table-schema-json inner tref))
-      (list-snapshots [_ tref] (catalog/list-snapshots inner tref))
-      java.io.Closeable
-      (close [_] nil)))))
-
 (deftest ^:unit schema-endpoint-shape
   ;; docs/API.md §4.4 (issue #81 form). The handler resolves the catalog
   ;; row, opens an Iceberg-Java-SDK-backed adapter via the injected
@@ -475,11 +470,12 @@
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
         stub        (stub-ds {#"FROM catalogs" catalog-row})
         adapter     (closeable-static-catalog
-                     {:schema-id 3
-                      :fields [{:id 1 :name "order_id" :type "long"
-                                :required? true :doc "Primary key"}
-                               {:id 2 :name "status"   :type "string"
-                                :required? false :doc ""}]})
+                     {:schema-payload
+                      {:schema-id 3
+                       :fields [{:id 1 :name "order_id" :type "long"
+                                 :required? true :doc "Primary key"}
+                                {:id 2 :name "status"   :type "string"
+                                 :required? false :doc ""}]}})
         h           (api/handler {:datasource stub :auth {}
                                   :catalog-opener (fn [_cat] adapter)})]
     (with-stub stub
@@ -520,7 +516,7 @@
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
         stub        (stub-ds {#"FROM catalogs" catalog-row})
         json-body   "{\"type\":\"struct\",\"schema-id\":3,\"fields\":[{\"id\":1,\"name\":\"k\",\"required\":false,\"type\":\"string\"}]}"
-        adapter     (closeable-static-catalog nil json-body)
+        adapter     (closeable-static-catalog {:schema-json json-body})
         h           (api/handler {:datasource stub :auth {}
                                   :catalog-opener (fn [_] adapter)})]
     (with-stub stub
@@ -629,7 +625,8 @@
                                 "added-data-files" "12"
                                 "added-records" "1200"}
                       :current? false}]
-        adapter     (closeable-static-catalog nil nil snaps {:snapshot-id 2})
+        adapter     (closeable-static-catalog {:snapshots snaps
+                                                :current-snap {:snapshot-id 2}})
         h           (api/handler {:datasource stub :auth {}
                                   :catalog-opener (fn [_] adapter)})]
     (with-stub stub
@@ -693,19 +690,20 @@
           (is (= "application/problem+json"
                  (get-in r [:headers "Content-Type"]))))))))
 
-(deftest ^:unit storage-endpoint-503-when-engine-absent
-  ;; If the deployment is configured without an engine (e.g. the dev
-  ;; profile drops LAKEVIEW_TRINO_URL), the storage handler cannot
-  ;; live-compute. Return 503 with a problem+json body explaining the
-  ;; missing dependency rather than crashing.
+(deftest ^:unit storage-endpoint-502-when-catalog-open-fails
+  ;; Issue #90: storage no longer depends on a separate engine. The
+  ;; catalog adapter (Iceberg SDK) is the sole source. If the adapter
+  ;; cannot be opened (e.g. S3 unreachable), surface 502 problem+json
+  ;; rather than 503.
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
         stub (stub-ds {#"FROM catalogs" catalog-row})
-        h    (api/handler {:datasource stub :auth {} :engine nil})]
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] (throw (ex-info "boom" {})))})]
     (with-stub stub
       (fn []
         (let [r (h {:request-method :get
                     :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/storage"})]
-          (is (= 503 (:status r)))
+          (is (= 502 (:status r)))
           (is (= "application/problem+json"
                  (get-in r [:headers "Content-Type"]))))))))
 

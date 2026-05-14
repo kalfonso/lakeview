@@ -11,6 +11,7 @@
    chain (env vars, IAM role, profile); static credentials are passed
    through `:access-key`/`:secret-key` for LocalStack and dev only."
   (:require [lakeview.catalog :as catalog]
+            [lakeview.catalog.iceberg-metrics :as ice-metrics]
             [lakeview.catalog.iceberg-schema :as ice])
   (:import (java.io Closeable)
            (org.apache.iceberg HasTableOperations Snapshot Table)
@@ -137,6 +138,11 @@
     (let [tid   (->table-identifier table-ref)
           table (.loadTable glue-catalog tid)]
       (table-snapshots table)))
+
+  (compute-table-stats [_ table-ref opts]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable glue-catalog tid)]
+      (ice-metrics/table->stats table opts)))
 
   Closeable
   (close [_]
