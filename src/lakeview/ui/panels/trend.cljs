@@ -103,12 +103,13 @@
                                                  (not (.-anchor?
                                                        (.-raw item))))
                                :callbacks
-                               ;; Title returning `""` suppresses the
-                               ;; date header -- the user reads dates
-                               ;; off the shared x-axis at the bottom
-                               ;; of the panel. The body is just the
-                               ;; formatted value.
-                               #js {:title (fn [_items] "")
+                               ;; Title returning `#js []` removes the
+                               ;; header row entirely -- the user reads
+                               ;; dates off the shared x-axis at the
+                               ;; bottom of the panel. A plain `""` left
+                               ;; a visible empty header line in
+                               ;; Chart.js v4.
+                               #js {:title (fn [_items] #js [])
                                     :label (fn [item]
                                              (tooltip-label series-name item))}}}
                      :scales              #js {:x #js {:type    "linear"
