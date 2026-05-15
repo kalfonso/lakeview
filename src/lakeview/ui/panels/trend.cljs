@@ -1,69 +1,112 @@
 (ns lakeview.ui.panels.trend
-  "30-day sparkline panel (issue #74). One SVG path per metric, value
-   normalised against [min(0, ...), max(...)] so a non-zero series
-   never bottoms out the row."
-  (:require [lakeview.ui.api :as api]
+  "30-day sparkline panel (issue #74). One Chart.js line per metric on
+   a real time x-axis so sparse data renders honestly: a brand-new
+   deployment with one point at `now` shows a single dot on the right
+   edge instead of stretching the line across the full width.
+
+   Issue #112 follow-up: the hand-rolled SVG path renderer let the
+   x-axis become category-style (each point evenly spaced regardless
+   of timestamp), which made fresh deployments look like they had
+   30 days of history. Chart.js's linear-time scale fixes that, and
+   `beginAtZero` keeps the y-axis pinned to 0 so counts never look
+   inflated relative to a non-zero minimum."
+  (:require [clojure.string :as str]
+            [lakeview.ui.api :as api]
             [lakeview.ui.dom :as dom]
             [lakeview.ui.format :as fmt]
-            [lakeview.ui.target :as target]))
+            [lakeview.ui.target :as target]
+            ["chart.js/auto" :default Chart]))
 
-(defn spark-path
-  "Build an SVG path d-attr from `points` (each `{:v number}`) scaled
-   to a 320x30 viewBox. Mirrors mockups/lakeview_ui.html `spark`."
-  [points]
-  (if (or (nil? points) (zero? (count points)))
-    ""
-    (let [w     320
-          h     30
-          p     2
-          vs    (mapv #(js/Number (:v %)) points)
-          mn    (apply min 0 vs)
-          mx    (apply max vs)
-          rng   (let [d (- mx mn)] (if (zero? d) 1 d))
-          step  (if (= (count points) 1) 0 (/ (- w (* p 2)) (dec (count points))))]
-      (->> points
-           (map-indexed
-            (fn [i pt]
-              (let [x (+ p (* i step))
-                    y (- h p (* (/ (- (js/Number (:v pt)) mn) rng)
-                                (- h (* p 2))))]
-                (str (if (zero? i) "M" "L")
-                     (.toFixed x 1) " " (.toFixed y 1)))))
-           (clojure.string/join " ")))))
+;; Hold the live Chart instances so we can destroy them on re-render.
+;; Without `.destroy()` Chart.js leaks the previous canvas, both in
+;; memory and visually (the old line ghosts over the new one).
+(defonce ^:private chart-instances (atom {}))
+
+(def ^:private chart-height-px 30)
+(def ^:private line-color "#10b981")
+
+(defn- destroy-all! []
+  (doseq [^js c (vals @chart-instances)]
+    (try (.destroy c) (catch :default _)))
+  (reset! chart-instances {}))
+
+(defn- ms-from-iso [s]
+  (when s (.getTime ^js (js/Date. s))))
+
+(defn- point->xy [p]
+  ;; Chart.js linear-time scale wants {x: ms, y: value}. `:t` is the
+  ;; ISO timestamp the trend endpoint produces; `:v` is the metric.
+  #js {:x (ms-from-iso (:t p))
+       :y (js/Number (:v p))})
+
+(defn- chart-config [points]
+  (let [now-ms (.now js/Date)
+        thirty-days-ms (* 30 24 60 60 1000)
+        data #js {:datasets
+                  #js [#js {:data           (clj->js (mapv point->xy points))
+                            :borderColor    line-color
+                            :backgroundColor line-color
+                            :borderWidth    1.5
+                            :pointRadius    (if (= 1 (count points)) 2 0)
+                            :pointHoverRadius 3
+                            :tension        0.2
+                            :spanGaps       false}]}
+        options #js {:responsive          true
+                     :maintainAspectRatio false
+                     :animation           false
+                     :interaction         #js {:mode "nearest" :intersect false}
+                     :plugins             #js {:legend  #js {:display false}
+                                               :tooltip #js {:enabled true}}
+                     :scales              #js {:x #js {:type    "linear"
+                                                       :min     (- now-ms thirty-days-ms)
+                                                       :max     now-ms
+                                                       :display false}
+                                               :y #js {:type        "linear"
+                                                       :min         0
+                                                       :beginAtZero true
+                                                       :display     false}}
+                     :elements            #js {:line  #js {:borderJoinStyle "round"}
+                                               :point #js {:hitRadius 6}}}]
+    #js {:type "line" :data data :options options}))
+
+(defn- render-spark-row [host {:keys [name label points]}]
+  (let [last-v   (when (seq points) (:v (last points)))
+        cur-text (fmt/format-trend-current name last-v)
+        canvas-id (str "spark-canvas-" (str/replace name "." "-"))
+        empty-row (str "<div class=\"spark-row\">"
+                         "<div class=\"spark-label\">" label "</div>"
+                         "<div class=\"spark-svg\" style=\"color:#484f58;"
+                              "font-size:11px;text-align:center\">awaiting more points</div>"
+                         "<div class=\"spark-cur\">" cur-text "</div>"
+                       "</div>")
+        chart-row (str "<div class=\"spark-row\">"
+                         "<div class=\"spark-label\">" label "</div>"
+                         "<div class=\"spark-svg\" style=\"position:relative;"
+                              "height:" chart-height-px "px\">"
+                           "<canvas id=\"" canvas-id "\"></canvas>"
+                         "</div>"
+                         "<div class=\"spark-cur\">" cur-text "</div>"
+                       "</div>")]
+    (.insertAdjacentHTML host "beforeend"
+                         (if (empty? points) empty-row chart-row))
+    (when (seq points)
+      (let [canvas (dom/$ canvas-id)
+            chart  (Chart. canvas (chart-config points))]
+        (swap! chart-instances assoc name chart)))))
 
 (defn render-sparks [trend]
   (let [host   (dom/$ "spark-rows")
         empty  (dom/$ "spark-empty")
         series (or (:series trend) [])
-        has-data? (some (fn [s] (pos? (count (or (:points s) [])))) series)]
-    (if-not has-data?
-      (do (dom/set-html! host "")
-          (dom/set-display! empty ""))
+        has-any-points? (some (fn [s] (pos? (count (or (:points s) [])))) series)]
+    (destroy-all!)
+    (dom/set-html! host "")
+    (if-not has-any-points?
+      (dom/set-display! empty "")
       (do
         (dom/set-display! empty "none")
-        (dom/set-html!
-         host
-         (apply str
-                (for [s series
-                      :let [points (or (:points s) [])
-                            last   (when (seq points) (:v (last points)))
-                            d      (spark-path points)]]
-                  (str "<div class=\"spark-row\">"
-                         "<div class=\"spark-label\">" (:label s) "</div>"
-                         (if (seq d)
-                           (str "<svg class=\"spark-svg\" viewBox=\"0 0 320 30\""
-                                " preserveAspectRatio=\"none\">"
-                                ;; vector-effect=non-scaling-stroke keeps the line
-                                ;; 1.5 device px regardless of stretch.
-                                "<path d=\"" d "\" fill=\"none\""
-                                " stroke=\"#10b981\" stroke-width=\"1.5\""
-                                " vector-effect=\"non-scaling-stroke\"/>"
-                                "</svg>")
-                           "<div class=\"spark-svg\" style=\"color:#484f58;font-size:11px;text-align:center\">awaiting more points</div>")
-                         "<div class=\"spark-cur\">"
-                           (fmt/format-trend-current (:name s) last)
-                         "</div>"
-                       "</div>"))))))))
+        (doseq [s series]
+          (render-spark-row host s))))))
 
 (defn load!
   "Fire-and-forget /trend fetch. Errors are swallowed -- the header
