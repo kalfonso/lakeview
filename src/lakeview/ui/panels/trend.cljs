@@ -51,7 +51,22 @@
   #js {:x (ms-from-iso (:t p))
        :y (js/Number (:v p))})
 
-(defn- chart-config [points]
+(defn- format-ts [^js ms]
+  (let [d (js/Date. ms)]
+    (.toLocaleString d (js-obj)
+                     #js {:year "numeric" :month "short" :day "numeric"
+                          :hour "2-digit" :minute "2-digit"})))
+
+(defn- tooltip-title [series-name items]
+  (let [item (aget items 0)
+        x    (.-x (.-parsed item))]
+    (format-ts x)))
+
+(defn- tooltip-label [series-name item]
+  (let [v (.-y (.-parsed item))]
+    (fmt/format-trend-current series-name v)))
+
+(defn- chart-config [series-name points]
   (let [now-ms (.now js/Date)
         thirty-days-ms (* 30 24 60 60 1000)
         window-start (- now-ms thirty-days-ms)
@@ -60,7 +75,7 @@
         ;; starts at the baseline and grows up to the first real
         ;; measurement instead of floating across the row at the
         ;; current value.
-        anchored (into [#js {:x window-start :y 0}]
+        anchored (into [#js {:x window-start :y 0 :anchor? true}]
                        (mapv point->xy points))
         data #js {:datasets
                   #js [#js {:data           (clj->js anchored)
@@ -75,8 +90,21 @@
                      :maintainAspectRatio false
                      :animation           false
                      :interaction         #js {:mode "nearest" :intersect false}
-                     :plugins             #js {:legend  #js {:display false}
-                                               :tooltip #js {:enabled true}}
+                     :plugins
+                     #js {:legend  #js {:display false}
+                          :tooltip
+                          #js {:enabled        true
+                               :displayColors  false
+                               :filter         (fn [^js item]
+                                                 ;; Drop the synthetic baseline
+                                                 ;; anchor from the tooltip.
+                                                 (not (.-anchor?
+                                                       (.-raw item))))
+                               :callbacks
+                               #js {:title (fn [items]
+                                             (tooltip-title series-name items))
+                                    :label (fn [item]
+                                             (tooltip-label series-name item))}}}
                      :scales              #js {:x #js {:type    "linear"
                                                        :min     window-start
                                                        :max     now-ms
@@ -111,7 +139,7 @@
                          (if (empty? points) empty-row chart-row))
     (when (seq points)
       (let [canvas (dom/$ canvas-id)
-            chart  (new-chart canvas (chart-config points))]
+            chart  (new-chart canvas (chart-config name points))]
         (swap! chart-instances assoc name chart)))))
 
 (defn render-sparks [trend]
