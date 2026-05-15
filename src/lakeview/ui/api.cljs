@@ -1,67 +1,79 @@
 (ns lakeview.ui.api
-  "Thin fetch wrapper for the LakeView REST API plus the re-frame
-   `:fetch-health` effect. Tokens follow #39's dev-stub: read from a
-   `?token=` query string on first load and cached in `sessionStorage`
-   under `lakeview-token`. Real OIDC is out of slice 1 scope.
+  "Thin fetch wrapper for the LakeView REST API. Builds URLs for the
+   per-table endpoints and threads the dev bearer token into every
+   request.
 
-   TODO(slice-2 OIDC): replace this dev-stub end-to-end. Tracking
-   in issue #46 (audit Medium item, PR #45). Until then,
-   sessionStorage means the token clears on tab close, which is the
-   right default for a dev stub even if the lifecycle is short."
-  (:require [re-frame.core :as rf]))
+   The token follows #39's dev stub: read from `?token=` on first load,
+   cached in `sessionStorage` under `lakeview-token`. Real OIDC is
+   still out of scope (tracked in issue #46)."
+  (:require [lakeview.ui.target :as target]))
 
-(def ^:private token-key "lakeview-token")
-
-(defn- query-param [pname]
-  (when (exists? js/URLSearchParams)
-    (.get (js/URLSearchParams. (.. js/window -location -search)) pname)))
-
-(defn dev-token
-  "Return the dev bearer token, preferring `?token=` then sessionStorage.
-   Caches the URL-supplied value in sessionStorage so navigations within
-   the same tab keep it; closing the tab discards it."
-  []
-  (let [from-query (some-> (query-param "token") not-empty)]
-    (when from-query (.setItem js/sessionStorage token-key from-query))
-    (or from-query
-        (some-> js/sessionStorage (.getItem token-key) not-empty))))
-
-(defn health-url
-  [{:keys [catalog-id schema table]}]
-  (str "/api/v1/catalogs/" (js/encodeURIComponent catalog-id)
+(defn- table-base
+  "Common prefix for every per-table endpoint."
+  [{:keys [catalog schema table]}]
+  (str "/api/v1/catalogs/" (js/encodeURIComponent catalog)
        "/tables/"
        (js/encodeURIComponent schema) "."
-       (js/encodeURIComponent table)
-       "/health"))
+       (js/encodeURIComponent table)))
+
+(defn health-url    [t] (str (table-base t) "/health"))
+(defn trend-url     [t] (str (table-base t) "/trend?days=30"))
+(defn storage-url   [t] (str (table-base t) "/storage?top-partitions=20"))
+(defn schema-url    [t] (str (table-base t) "/schema"))
+(defn schema-full-url [t] (str (table-base t) "/schema/full"))
+(defn snapshots-url [t] (str (table-base t) "/snapshots"))
+
+(defn namespaces-url [catalog-id]
+  (str "/api/v1/catalogs/" (js/encodeURIComponent catalog-id) "/namespaces"))
 
 (defn- request-headers []
   (let [h #js {"Accept" "application/json"}]
-    (when-let [t (dev-token)]
+    (when-let [t (target/token)]
       (aset h "Authorization" (str "Bearer " t)))
     h))
 
-(defn- handle-response [resp body on-success on-error]
-  (if (.-ok resp)
-    (rf/dispatch (conj on-success (js->clj body :keywordize-keys true)))
-    (rf/dispatch (conj on-error
-                       {:status (.-status resp)
-                        :detail (or (and body (aget body "detail"))
-                                    (and body (aget body "title"))
-                                    "fetch failed")}))))
+(defn fetch-json
+  "Issue GET `url` and return a Promise resolving to
+   `{:ok? bool :status int :body parsed-json}`. The body is parsed
+   with `js->clj :keywordize-keys true` so callers can work in
+   idiomatic Clojure.
 
-(defn fetch-health!
-  "Issue GET /health and dispatch `on-success`/`on-error` re-frame events
-   with the parsed body. Errors carry `:status` and `:detail` so the UI
-   can render an RFC7807 message verbatim."
-  [{:keys [table-ref on-success on-error]}]
-  (-> (js/fetch (health-url table-ref) #js {:headers (request-headers)})
+   The promise itself never rejects: network failures resolve to
+   `{:ok? false :status 0 :body nil :error message}` so panel
+   loaders can ignore transient errors with a single conditional."
+  [url]
+  (-> (js/fetch url #js {:headers (request-headers)})
       (.then (fn [^js resp]
-               (.then (.json resp)
-                      (fn [body] (handle-response resp body on-success on-error))
-                      (fn [_]    (handle-response resp nil  on-success on-error)))))
+               (-> (.text resp)
+                   (.then (fn [text]
+                            (let [parsed (when (and text (pos? (.-length text)))
+                                           (try (js/JSON.parse text)
+                                                (catch :default _ nil)))]
+                              {:ok?    (.-ok resp)
+                               :status (.-status resp)
+                               :body   (when parsed
+                                         (js->clj parsed :keywordize-keys true))
+                               :raw    text}))))))
       (.catch (fn [err]
-                (rf/dispatch (conj on-error
-                                   {:status 0
-                                    :detail (or (some-> err .-message) "network error")}))))))
+                {:ok?    false
+                 :status 0
+                 :body   nil
+                 :error  (or (some-> err .-message) "network error")}))))
 
-(rf/reg-fx :fetch-health fetch-health!)
+(defn fetch-text
+  "Like `fetch-json` but returns the raw response body verbatim,
+   for endpoints that emit Iceberg-native JSON we want to pretty-print
+   client-side without round-tripping through the Clojure data model."
+  [url]
+  (-> (js/fetch url #js {:headers (request-headers)})
+      (.then (fn [^js resp]
+               (-> (.text resp)
+                   (.then (fn [text]
+                            {:ok?    (.-ok resp)
+                             :status (.-status resp)
+                             :raw    text})))))
+      (.catch (fn [err]
+                {:ok?    false
+                 :status 0
+                 :raw    nil
+                 :error  (or (some-> err .-message) "network error")}))))

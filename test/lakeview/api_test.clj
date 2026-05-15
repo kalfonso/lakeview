@@ -743,33 +743,21 @@
           "index.html must link the mockup-derived stylesheet"))
 
     (testing "30-day trend panel from the mockup (issue #74)"
-      ;; The spark-card mounts its rows into #spark-rows; the JS path
-      ;; must reference /trend so the wiring is observable in the
-      ;; static body.
+      ;; The spark-card mounts its rows into #spark-rows; the CLJS
+      ;; bundle (issue #92) owns the path/sparkline construction.
       (doseq [marker ["class=\"spark-card\""
                       "id=\"spark-rows\""
-                      "30-day trends"
-                      "/trend"]]
+                      "30-day trends"]]
         (is (.contains body marker)
             (str "missing trend marker: " marker))))
 
-    (testing "sparkline path uses non-scaling stroke (issue #74 follow-on)"
-      ;; preserveAspectRatio=\"none\" stretches the X axis with the
-      ;; container width and visually thickens the stroke. Pin the
-      ;; stroke to device pixels via vector-effect so it stays at
-      ;; 1.5px no matter how wide the spark-svg renders.
-      (is (.contains body "vector-effect=\"non-scaling-stroke\"")
-          "spark-svg path must carry vector-effect=non-scaling-stroke"))
-
     (testing "Storage tab is wired live (issue #79)"
       ;; Replaces the slice-3 placeholder with the retention bar +
-      ;; format bar + partition table. /storage in the JS confirms
-      ;; the auto-refresh fetcher is in place.
+      ;; format bar + partition table.
       (doseq [marker ["id=\"tab-storage\""
                       "id=\"storage-retention-bar\""
                       "id=\"storage-format-bar\""
-                      "id=\"partition-rows\""
-                      "/storage"]]
+                      "id=\"partition-rows\""]]
         (is (.contains body marker)
             (str "missing storage marker: " marker)))
       (is (not (.contains body "Storage view ships in slice 3"))
@@ -781,8 +769,7 @@
       (doseq [marker ["id=\"tab-schema\""
                       "id=\"schema-head\""
                       "id=\"schema-filter\""
-                      "id=\"schema-rows\""
-                      "/schema"]]
+                      "id=\"schema-rows\""]]
         (is (.contains body marker)
             (str "missing schema marker: " marker)))
       (is (not (.contains body "Schema evolution ships in slice 5"))
@@ -792,40 +779,26 @@
       (doseq [marker ["id=\"schema-view-json\""
                       "id=\"schema-json-modal\""
                       "id=\"schema-json-body\""
-                      "id=\"schema-json-close\""
-                      "/schema/full"]]
+                      "id=\"schema-json-close\""]]
         (is (.contains body marker)
             (str "missing schema-json marker: " marker))))
 
-    (testing "schema renderer HTML-escapes user-controlled values"
-      ;; Without escaping, `struct<topic string, ...>` would be parsed
-      ;; as HTML and the type cell would collapse to just "struct".
-      ;; Pin both the helper definition and its application on f.type.
-      (is (.contains body "function escapeHtml(s)")
-          "escapeHtml helper must be defined")
-      (is (.contains body "escapeHtml(f.type")
-          "f.type must go through escapeHtml before being injected")
-      (is (.contains body "escapeHtml(f.name")
-          "f.name must go through escapeHtml")
-      (is (.contains body "escapeHtml(f.doc")
-          "f.doc must go through escapeHtml"))
-
-    (testing "active tab survives page refresh via location.hash (issue #79 fix)"
-      ;; Click handlers write `location.hash = tab.dataset.tab`;
-      ;; init reads the hash and activates the matching tab. Without
-      ;; this every refresh sends the user back to Health.
-      (is (.contains body "location.hash")
-          "tab click + init must read/write location.hash"))
+    (testing "the index page loads the compiled CLJS bundle"
+      ;; Issue #92 moved the inline JS into shadow-cljs (lakeview.ui.*).
+      ;; The script tag is the single integration point between the
+      ;; HTML markup and the compiled namespaces; pinning it prevents
+      ;; an accidental revert to an HTML-only build with no behavior.
+      (is (.contains body "/js/main.js")
+          "index.html must reference the compiled CLJS bundle")
+      (is (not (.contains body "function escapeHtml"))
+          "inline JS must not leak back into the served HTML"))
 
     (testing "Sidebar exposes an expandable catalog tree (issue #87)"
+      ;; CLJS post-#92 owns the click + fetch logic; the HTML markup
+      ;; just exposes the catalog-tree-root and the seed catalog row.
       (doseq [marker ["id=\"catalog-tree\""
                       "catalog-tree-catalog"
-                      "data-catalog=\"iceberg-rest\""
-                      "function loadCatalogTree"
-                      "function toggleCatalogRow"
-                      "function toggleNamespaceRow"
-                      "function navigateToTable"
-                      "/namespaces"]]
+                      "data-catalog=\"iceberg-rest\""]]
         (is (.contains body marker)
             (str "missing catalog-tree marker: " marker))))
 
@@ -837,11 +810,7 @@
                       "id=\"snapshots-head\""
                       "id=\"snapshots-rows\""
                       "id=\"snapshot-detail-card\""
-                      "id=\"snapshot-detail-body\""
-                      "/snapshots"
-                      "function loadSnapshots"
-                      "snapshot-row-op"
-                      "op-append"]]
+                      "id=\"snapshot-detail-body\""]]
         (is (.contains body marker)
             (str "missing snapshots marker: " marker)))
       (is (not (.contains body "Per-snapshot detail (operation, files added/deleted, engine) ships in a follow-up"))
@@ -895,3 +864,23 @@
                      ".catalog-tree-table"]]
         (is (.contains css klass)
             (str "missing catalog-tree rule: " klass))))))
+
+(deftest ^:unit serves-cljs-bundle
+  ;; #92: the inline JS moved into shadow-cljs (lakeview.ui.*). The
+  ;; compiled bundle lands at resources/public/js/main.js; without a
+  ;; /js/* resource handler the static index.html would 404 on the
+  ;; <script src="/js/main.js"> reference and the UI would render
+  ;; with no behavior. Pin the route so it survives a future refactor.
+  ;;
+  ;; The compiled bundle is produced by `npx shadow-cljs release app`
+  ;; and baked into the lakeview docker image by Dockerfile; in CI
+  ;; the JVM test step does not run shadow-cljs (we'd pay several
+  ;; minutes on every PR for a smoke check), so the bundle is only
+  ;; on the classpath when a build has run locally. Skip when it's
+  ;; absent rather than fail -- the route wiring is identical either
+  ;; way; the prod uberjar build is what proves the bundle ships.
+  (if-not (clojure.java.io/resource "public/js/main.js")
+    (println "[skip] serves-cljs-bundle -- compiled bundle absent (run `npx shadow-cljs release app`)")
+    (let [h (api/handler {:datasource (stub-ds {}) :auth {}})
+          r (h {:request-method :get :uri "/js/main.js"})]
+      (is (= 200 (:status r)) "compiled CLJS bundle must resolve under /js/"))))
