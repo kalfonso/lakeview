@@ -129,13 +129,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 /* Shared time axis under the 30-day-trend panel. Same grid columns as
    .spark-row (label / chart / current value) so the date labels sit
    directly beneath the sparkline canvases. */
-.spark-axis{display:flex;align-items:center;gap:8px;padding-top:8px;border-top:1px solid #30363d;margin-top:8px;font-size:11px;color:#8b949e;font-family:'SFMono-Regular',Consolas,monospace}
-.spark-axis .spark-label{width:96px;flex-shrink:0}
-.spark-axis .spark-cur{width:72px;flex-shrink:0}
-.spark-axis-ticks{flex:1;min-width:0;display:flex;justify-content:space-between}
-.spark-axis-ticks span{white-space:nowrap}
-.spark-axis-ticks span:first-child{text-align:left}
-.spark-axis-ticks span:last-child{text-align:right}
+/* Floating tooltip for the trend sparklines. Painted from
+   `lakeview.ui.panels.trend/tooltip-external` so the body contains
+   only the formatted value -- no date header. */
+.spark-tooltip{position:fixed;pointer-events:none;background:rgba(13,17,23,0.95);color:#e6edf3;border:1px solid #30363d;border-radius:4px;padding:3px 8px;font-size:12px;font-family:'SFMono-Regular',Consolas,monospace;opacity:0;transition:opacity .08s ease;z-index:1000;white-space:nowrap}
 
 /* Catalog tree in the sidebar (issue #87). A flat tree, two levels
    deep -- catalog -> namespace -> table. Click the caret to expand;
