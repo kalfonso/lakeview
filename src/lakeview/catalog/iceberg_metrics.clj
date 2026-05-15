@@ -31,6 +31,26 @@
 
 (def ^:private default-small-file-threshold-bytes 33554432) ; 32 MiB
 
+(def ^:private size-buckets
+  "Histogram buckets for file-size distribution. Each entry is
+   `[label upper-bound-exclusive]`; the last bucket catches everything
+   `:large+` and above.
+
+   Boundary rationale:
+     :tiny    < 1 MiB         the truly fragmented case
+     :small   1 MiB .. 32 MiB the rest of the small-file band (PRD glossary)
+     :medium  32 MiB .. 128   compaction not strictly needed
+     :large   128 MiB .. 512  the v2/Spark target sweet spot
+     :huge    >= 512 MiB      potentially over-sized but rarely a problem"
+  [[:tiny   1048576]      ; 1 MiB
+   [:small  33554432]     ; 32 MiB
+   [:medium 134217728]    ; 128 MiB
+   [:large  536870912]    ; 512 MiB
+   [:huge   Long/MAX_VALUE]])
+
+(defn- bucket-for [^long size]
+  (some (fn [[label upper]] (when (< size upper) label)) size-buckets))
+
 (defn- summary-long [^Snapshot s ^String k]
   (when-let [v (.get (.summary s) k)]
     (try (Long/parseLong v) (catch Exception _ 0))))
@@ -64,6 +84,9 @@
             !small-bytes (volatile! 0)
             !partitions  (volatile! (transient {}))
             !formats     (volatile! (transient {}))
+            !buckets     (volatile! (transient
+                                     (into {} (for [[k _] size-buckets]
+                                                [k {:bucket k :files 0 :bytes 0}]))))
             !sizes       (volatile! (transient []))]
         (while (.hasNext it)
           (let [^org.apache.iceberg.FileScanTask task (.next it)
@@ -92,12 +115,21 @@
                         (assoc! m fmt
                                 (-> row
                                     (update :files inc)
+                                    (update :bytes + size))))))
+            (vswap! !buckets
+                    (fn [m]
+                      (let [b   (bucket-for size)
+                            row (get m b)]
+                        (assoc! m b
+                                (-> row
+                                    (update :files inc)
                                     (update :bytes + size))))))))
         (let [total-files (long @!total-files)
               total-bytes (long @!total-bytes)
               sizes       (persistent! @!sizes)
               parts       (persistent! @!partitions)
-              fmts        (persistent! @!formats)]
+              fmts        (persistent! @!formats)
+              buckets     (persistent! @!buckets)]
           {:total-files       total-files
            :total-bytes       total-bytes
            :small-files       (long @!small-files)
@@ -108,7 +140,8 @@
                                 0)
            :p50-file-size     (p50 sizes)
            :partitions        (vec (sort-by (fn [p] (- ^long (:bytes p))) (vals parts)))
-           :file-formats      (vec (sort-by (fn [f] (- ^long (:bytes f))) (vals fmts)))})))))
+           :file-formats      (vec (sort-by (fn [f] (- ^long (:bytes f))) (vals fmts)))
+           :file-size-buckets (mapv (fn [[k _]] (get buckets k)) size-buckets)})))))
 
 (defn- manifests-info
   "Walk the current snapshot's manifests once to produce manifest count,
@@ -184,6 +217,7 @@
      {:latest-added-bytes (:latest-added-bytes s-info)
       :partitions         (:partitions file-info)
       :file-formats       (:file-formats file-info)
+      :file-size-buckets  (:file-size-buckets file-info)
       :snapshots          (:snapshots s-info)
       :metrics
       {:total-files            (:total-files file-info)

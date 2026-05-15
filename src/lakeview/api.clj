@@ -141,39 +141,59 @@
       (when (= 2 (alength parts))
         [(aget parts 0) (aget parts 1)]))))
 
-(defn- health-handler [{::keys [datasource]}]
-  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
-    (let [cat        (find-catalog datasource catalog-id)
-          [schema table] (split-schema-table table-ident)]
-      (cond
-        (or (nil? schema) (nil? table))
-        (problem {:status 400 :title "Invalid table identifier"
-                  :detail (str "Expected `schema.table`, got `" table-ident
-                               "`. Schemas or tables whose names contain "
-                               "`.` are not yet supported in the path "
-                               "form; use ?schema=&table= instead.")
-                  :instance (:uri req)})
+(declare default-catalog-opener)
 
-        (nil? cat)
-        (problem {:status 404 :title "Catalog not found"
-                  :detail (str "Catalog '" catalog-id "' is not registered.")
-                  :instance (:uri req)})
+(defn- health-handler
+  "Live-compute the table-health view via the catalog adapter (Iceberg
+   Java SDK). Includes the file-size buckets (#94) which are only
+   surfaced on the live path -- the persisted metric rows feed /trend
+   instead. Mirrors the /storage handler's open-adapter-per-request
+   pattern."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident
+                                 "`. Schemas or tables whose names contain "
+                                 "`.` are not yet supported in the path "
+                                 "form; use ?schema=&table= instead.")
+                    :instance (:uri req)})
 
-        :else
-        (let [tref {:catalog (:name cat) :schema schema :table table}
-              row  (p/read-latest-health datasource {:table-ref tref})]
-          (if row
-            (json-response row)
-            (problem {:status 404 :title "Table not found"
-                      :detail (str "No health metrics recorded for "
-                                   (->table-ref tref) ".")
-                      :instance (:uri req)})))))))
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (let [view (views/health-view adapter tref)]
+                    (json-response
+                     (assoc view
+                            :committed-at (str (java.time.Instant/now)))))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "health-handler: failed for %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
 
 (def ^:private trend-series
-  "Mockup-pinned series for the 30-day trend panel (issue #74).
-   Order matters -- the spark-card renders rows in this order."
-  [{:name "health.score"                   :label "Health score"}
-   {:name "health.metrics.small-files"     :label "Small files"}
+  "Series for the 30-day trend panel (issue #74).
+   Order matters -- the spark-card renders rows in this order.
+
+   Post-#94 the composite `health.score` line is gone; the trend now
+   tracks the underlying scalars directly. Operators looking for
+   per-axis severity over time follow `findings` on the Health tab."
+  [{:name "health.metrics.small-files"     :label "Small files"}
+   {:name "health.metrics.total-files"     :label "Total files"}
    {:name "health.metrics.snapshot-count"  :label "Snapshots"}
    {:name "health.metrics.total-bytes"     :label "Total bytes"}])
 
@@ -547,7 +567,8 @@
      ;; `{schema}.{table}` joined by a dot, so we capture the whole
      ;; segment as `:table-ident` and split it inside the handler.
      ["/catalogs/:catalog-id/tables/:table-ident/health"
-      {:get (health-handler {::datasource datasource})}]
+      {:get (health-handler {::datasource     datasource
+                             ::catalog-opener catalog-opener})}]
      ["/catalogs/:catalog-id/tables/:table-ident/trend"
       {:get (trend-handler {::datasource datasource})}]
      ["/catalogs/:catalog-id/tables/:table-ident/timeline"

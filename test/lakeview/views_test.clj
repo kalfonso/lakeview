@@ -35,8 +35,18 @@
                          :bytes 100000000000}]
    :snapshots          []})
 
-(deftest health-view-merges-metrics-and-scores
-  (let [cat    (td/static-catalog {:stats-by-ref {tref healthy-stats}})
+(deftest health-view-projects-findings-and-buckets
+  ;; Issue #94: the composite score is gone; the wire shape now
+  ;; carries `:findings` (per-axis severity-tagged signals) and
+  ;; `:file-size-buckets` (histogram for the UI distribution chart).
+  (let [stats  (assoc healthy-stats
+                      :file-size-buckets
+                      [{:bucket :tiny   :files 0 :bytes 0}
+                       {:bucket :small  :files 50  :bytes 1000000}
+                       {:bucket :medium :files 100 :bytes 999999999}
+                       {:bucket :large  :files 850 :bytes 99000000000}
+                       {:bucket :huge   :files 0   :bytes 0}])
+        cat    (td/static-catalog {:stats-by-ref {tref stats}})
         result (views/health-view cat tref)]
     (is (= tref (:table-ref result)))
     (is (= 1000 (-> result :metrics :total-files)))
@@ -44,18 +54,30 @@
     (is (= 1000 (-> result :metrics :data-files)))
     (is (= 5    (-> result :metrics :delete-files)))
     (is (= 250.0 (-> result :metrics :avg-files-per-manifest)))
-    (is (integer? (-> result :health :score)))
-    (is (>= (-> result :health :score) 80)
-        "this fixture should score in the healthy range")
-    (is (contains? (:components (:health result)) :small-files))
-    (is (contains? (:components (:health result)) :delete-burden))))
+    (testing "findings list has one entry per axis, in the canonical order"
+      (is (= [:small-files :delete-burden :manifest-bloat :storage-bloat]
+             (mapv :axis (:findings result)))))
+    (testing "every finding carries a severity / headline / metric"
+      (doseq [f (:findings result)]
+        (is (contains? #{:ok :watch :act} (:severity f)))
+        (is (string? (:headline f)))
+        (is (map? (:metric f)))))
+    (testing "no composite :health.score in the response"
+      (is (not (contains? result :health))))
+    (testing "file-size-buckets travel through verbatim"
+      (is (= 5 (count (:file-size-buckets result))))
+      (is (= [:tiny :small :medium :large :huge]
+             (mapv :bucket (:file-size-buckets result)))))))
 
 (deftest health-view-defaults-on-empty-stats
   (let [cat    (td/static-catalog {:stats-by-ref {tref {:metrics {}}}})
         result (views/health-view cat tref)]
     (is (= 0 (-> result :metrics :total-files)))
     (is (= 0 (-> result :metrics :data-files)))
-    (is (integer? (-> result :health :score)))))
+    (testing "empty table reports every axis :ok"
+      (is (every? #(= :ok (:severity %)) (:findings result))))
+    (testing "no buckets stored -> empty vector, not nil"
+      (is (= [] (:file-size-buckets result))))))
 
 (deftest timeline-view-projects-snapshots-into-row-shape
   ;; Issue #90 rewrote the timeline path off Trino's $snapshots view onto
@@ -157,7 +179,9 @@
     (is (= 2 (count ranked)))
     (is (= tref (:table-ref (first ranked)))
         "events should rank first (worst health)")
-    (is (<= (:score (first ranked)) (:score (second ranked))))))
+    (is (>= (:worst-severity (first ranked))
+            (:worst-severity (second ranked)))
+        "ranked-first must carry the worse severity")))
 
 (deftest schema-view-derives-ids-from-snapshot-stream
   (let [snaps [{:snapshot-id 9 :committed-at-ms 3000 :operation "append"

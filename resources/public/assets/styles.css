@@ -155,3 +155,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .op-replace{background:#a371f7}
 .snapshot-row{cursor:pointer}
 .snapshot-row.selected td{background:#1c2128}
+
+/* Health tab findings list (issue #94). One row per axis, color-coded
+   by severity, with headline + detail under each axis label. Replaces
+   the prior `.score-card` + `.component-row` layout. */
+.finding-row{display:grid;grid-template-columns:140px 1fr 60px;gap:14px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #1c2128}
+.finding-row:last-child{border-bottom:none}
+.finding-axis{font-size:12px;color:#c9d1d9;font-weight:500;padding-top:1px}
+.finding-headline{font-size:12px;color:#e6edf3}
+.finding-detail{font-size:11px;color:#6e7681;margin-top:3px;line-height:1.45}
+.finding-badge-cell{text-align:right}
+.finding-row.finding-act .finding-axis{color:#f85149}
+.finding-row.finding-watch .finding-axis{color:#d29922}
+.finding-row.finding-ok .finding-axis{color:#3fb950}

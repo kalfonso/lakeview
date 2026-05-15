@@ -17,7 +17,7 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 
 ### The five views
 
-1. **Table health.** Current snapshot file count, size distribution, small-file ratio, delete file burden, manifest bloat. Single health score with transparent component breakdown. Time-series trends.  
+1. **Table health.** Current snapshot file count, size distribution (5-bucket histogram), small-file ratio, delete file burden, manifest bloat. Per-axis **findings** (`:ok` / `:watch` / `:act`) each with a concrete headline and the metric that produced it. Issue #94 dropped the 0-100 composite score -- a single number obscured which axis was driving the rating, and on small tables it read as "your table is 60% broken" when the real signal was "1 file under 32 MiB". Time-series trends remain (small-files, total-files, snapshots, total-bytes).  
 2. **Change timeline.** Snapshot history per table with operation type, deltas, engine info, schema id transitions. The "what happened over the weekend" view.  
 3. **Storage size inventory.** Current snapshot bytes vs total referenced bytes (time-travel retention bytes), per-partition size attribution, file format breakdown. Compression-codec breakdown and dollar-cost attribution are deferred to v2+.  
 4. **Maintenance debt prioritization.** Cross-table ranked list of tables most needing attention by small-file accumulation, snapshot bloat, delete file ratio, statistics staleness.  

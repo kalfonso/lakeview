@@ -5,6 +5,7 @@
 (def ^:private healthy
   {:total-files            1000
    :small-files            0
+   :total-bytes            268435456000  ; 1000 x 256 MiB
    :data-files             1000
    :delete-files           0
    :avg-files-per-manifest 1000
@@ -15,104 +16,122 @@
 (def ^:private degraded
   {:total-files            1000
    :small-files            900
+   :total-bytes            900000000
    :data-files             1000
    :delete-files           500
-   :avg-files-per-manifest 50
+   :avg-files-per-manifest 25
    :manifest-count         200
    :current-bytes          1000000000
    :all-referenced-bytes   10000000000})
 
-(deftest healthy-table-scores-100
-  (let [{:keys [score components]} (h/score-table healthy)]
-    (is (= 100 score))
-    (is (= 100 (get-in components [:small-files :score])))
-    (is (= 100 (get-in components [:storage-bloat :score])))))
+(defn- by-axis [findings axis]
+  (some #(when (= axis (:axis %)) %) findings))
 
-(deftest degraded-table-scores-low
-  (let [{:keys [score components]} (h/score-table degraded)]
-    (is (< score 30) (str "expected low score, got " score))
-    (is (< (get-in components [:small-files :score]) 20))
-    (is (zero? (get-in components [:storage-bloat :score]))
-        "10x storage multiplier saturates the storage-bloat penalty")))
+(deftest healthy-table-reports-all-ok
+  (let [{:keys [findings]} (h/assess-table healthy)]
+    (is (= 4 (count findings)))
+    (is (every? #(= :ok (:severity %)) findings)
+        (str "expected every axis :ok, got " (mapv :severity findings)))))
 
-(deftest empty-table-does-not-divide-by-zero
-  (let [m {:total-files 0 :small-files 0 :data-files 0 :delete-files 0
+(deftest degraded-table-trips-multiple-axes
+  (let [{:keys [findings]} (h/assess-table degraded)]
+    (is (= :act (:severity (by-axis findings :small-files)))
+        "90% small files -> :act")
+    (is (= :act (:severity (by-axis findings :delete-burden)))
+        "0.5 delete-to-data ratio -> :act")
+    (is (= :act (:severity (by-axis findings :manifest-bloat)))
+        "25 avg files/manifest -> :act")
+    (is (= :act (:severity (by-axis findings :storage-bloat)))
+        "10x bloat -> :act")))
+
+(deftest empty-table-does-not-blow-up
+  (let [m {:total-files 0 :small-files 0 :total-bytes 0
+           :data-files 0 :delete-files 0
            :avg-files-per-manifest 0 :manifest-count 0
            :current-bytes 0 :all-referenced-bytes 0}
-        {:keys [score]} (h/score-table m)]
-    (is (number? score))
-    (is (<= 0 score 100))))
+        {:keys [findings]} (h/assess-table m)]
+    (is (= 4 (count findings)))
+    (is (every? #(= :ok (:severity %)) findings)
+        "an empty table has nothing to be wrong about")))
 
-(deftest weights-sum-to-one
-  (let [{:keys [weights]} (h/score-table healthy)]
-    (is (= 1.0 (reduce + (vals weights))))))
+(deftest small-files-finding-projects-compaction-output
+  ;; Issue #94's example: 6 of 6 files small, 1.5 MiB total. Under the
+  ;; old scoring this rang 40/100. The new finding says: it's :act,
+  ;; the projected post-compaction count is 1 file -- a 6x reduction
+  ;; the operator can act on.
+  (let [m {:total-files 6 :small-files 6 :total-bytes 1500000}
+        f (-> m h/assess-table :findings (by-axis :small-files))]
+    (is (= :act (:severity f)))
+    (is (.contains ^String (:headline f) "6 of 6"))
+    (is (= 1 (-> f :metric :projected-files-after-compaction))
+        "1.5 MiB collapses to a single 256 MiB-target file")
+    (is (= 1.0 (-> f :metric :ratio)))))
 
-(deftest small-files-component-linear
-  (testing "half small files -> ~50"
-    (is (= 50 (:score (h/small-files-component
-                        {:total-files 1000 :small-files 500})))))
-  (testing "no files -> perfect (nothing to be small)"
-    (is (= 100 (:score (h/small-files-component
-                         {:total-files 0 :small-files 0}))))))
+(deftest small-files-watch-band
+  (let [m {:total-files 10 :small-files 4 :total-bytes 100000000}
+        f (-> m h/assess-table :findings (by-axis :small-files))]
+    (is (= :watch (:severity f))
+        "40% small -> :watch")))
 
-(deftest delete-burden-saturates
-  (testing "more deletes than data still bottoms out at 0"
-    (is (zero? (:score (h/delete-burden-component
-                         {:data-files 100 :delete-files 200}))))))
+(deftest delete-burden-watch-band
+  (let [m {:data-files 100 :delete-files 10}
+        f (-> m h/assess-table :findings (by-axis :delete-burden))]
+    (is (= :watch (:severity f))
+        "10% delete ratio -> :watch")))
 
-(deftest delete-burden-zero-deletes-is-perfect-score
-  ;; docs/DESIGN.md (delete-burden section): "Score = 100 when the
-  ;; ratio is 0, 0 when the ratio is >= 1, linear in between." This
-  ;; pins the append-only happy path -- a table with zero delete files
-  ;; carries zero compaction debt, so the burden score is at the top of
-  ;; the band. Mutating `(- 1.0 ratio)` to just `ratio` in
-  ;; `lakeview.health/delete-burden-component` flips this test red,
-  ;; which is the load-bearing assertion.
-  (let [c (h/delete-burden-component {:data-files 5 :delete-files 0})]
-    (is (= 100 (:score c)) "append-only -> ratio 0 -> score 100")
-    (is (= 0.0 (:ratio c)) "displayed ratio is 0 for the no-deletes case")
-    (is (zero? (:delete-files c)))
-    (is (= 5 (:data-files c)))))
+(deftest delete-burden-ok-on-append-only
+  (let [m {:data-files 100 :delete-files 0}
+        f (-> m h/assess-table :findings (by-axis :delete-burden))]
+    (is (= :ok (:severity f)))
+    (is (.contains ^String (:detail f) "Append-only"))))
 
-(deftest storage-bloat-bands
-  (testing "1x storage -> 100"
-    (is (= 100 (:score (h/storage-bloat-component
-                         {:current-bytes 1000 :all-referenced-bytes 1000})))))
-  (testing "10x storage -> 0"
-    (is (zero? (:score (h/storage-bloat-component
-                         {:current-bytes 1000 :all-referenced-bytes 10000})))))
-  (testing "5.5x storage -> ~50"
-    (let [s (:score (h/storage-bloat-component
-                      {:current-bytes 1000 :all-referenced-bytes 5500}))]
-      (is (<= 45 s 55) (str "got " s)))))
+(deftest manifest-bloat-bands
+  (testing ":act under 50 files/manifest"
+    (is (= :act
+           (-> {:avg-files-per-manifest 25 :manifest-count 4}
+               h/assess-table :findings (by-axis :manifest-bloat) :severity))))
+  (testing ":watch between 50 and 500"
+    (is (= :watch
+           (-> {:avg-files-per-manifest 100 :manifest-count 4}
+               h/assess-table :findings (by-axis :manifest-bloat) :severity))))
+  (testing ":ok at 500+"
+    (is (= :ok
+           (-> {:avg-files-per-manifest 800 :manifest-count 4}
+               h/assess-table :findings (by-axis :manifest-bloat) :severity)))))
 
-(deftest rank-debt-orders-worst-first
-  (let [tables [{:table-ref :a :metrics healthy}
-                {:table-ref :b :metrics degraded}
-                {:table-ref :c :metrics (assoc healthy :small-files 100)}]
-        ranked (h/rank-debt tables)]
-    (is (= [:b :c :a] (map :table-ref ranked))
-        "lowest score appears first")))
+(deftest storage-bloat-multiplier-derives-severity
+  (testing "1.0x -> :ok"
+    (is (= :ok
+           (-> {:current-bytes 1000 :all-referenced-bytes 1000}
+               h/assess-table :findings (by-axis :storage-bloat) :severity))))
+  (testing "2x -> :watch"
+    (is (= :watch
+           (-> {:current-bytes 1000 :all-referenced-bytes 2000}
+               h/assess-table :findings (by-axis :storage-bloat) :severity))))
+  (testing "5x -> :act"
+    (is (= :act
+           (-> {:current-bytes 1000 :all-referenced-bytes 5000}
+               h/assess-table :findings (by-axis :storage-bloat) :severity))))
+  (testing "current=0 with history -> :act"
+    (let [f (-> {:current-bytes 0 :all-referenced-bytes 1000}
+                h/assess-table :findings (by-axis :storage-bloat))]
+      (is (= :act (:severity f)))
+      (is (.contains ^String (:headline f) "history references bytes")))))
 
-(deftest degenerate-zero-does-not-mask-broken-metadata
-  (testing "manifest-count = 0 with non-zero avg is contradictory data, score 0 (was 100)"
-    (let [c (h/manifest-bloat-component {:manifest-count 0 :avg-files-per-manifest 999})]
-      (is (zero? (:score c)))))
-  (testing "current-bytes = 0 with non-zero history is infinite bloat, score 0 (was 100)"
-    (let [c (h/storage-bloat-component {:current-bytes 0 :all-referenced-bytes 1000000000000})]
-      (is (zero? (:score c)))))
-  (testing "truly empty table (both zero) is still 100"
-    (let [c (h/storage-bloat-component {:current-bytes 0 :all-referenced-bytes 0})]
-      (is (= 100 (:score c))))))
+(deftest rank-debt-sorts-by-worst-severity
+  (let [t1 {:table-ref {:catalog "c" :schema "s" :table "good"}
+            :metrics   healthy}
+        t2 {:table-ref {:catalog "c" :schema "s" :table "bad"}
+            :metrics   degraded}
+        ranked (h/rank-debt [t1 t2])]
+    (is (= 2 (count ranked)))
+    (is (= "bad" (-> ranked first :table-ref :table))
+        "degraded table ranks first")
+    (is (= "good" (-> ranked second :table-ref :table)))))
 
-(deftest output-ratio-is-bounded
-  (testing "delete-burden displayed ratio caps at 1.0 even when deletes >> data"
-    (let [c (h/delete-burden-component {:data-files 10 :delete-files 1000})]
-      (is (= 1.0 (:ratio c)) "displayed ratio matches the bound used for scoring")
-      (is (zero? (:score c))))))
-
-(deftest negative-inputs-are-clamped
-  (testing "a stray negative count does not produce a negative ratio in the output"
-    (let [c (h/small-files-component {:total-files 100 :small-files -5})]
-      (is (= 0 (:small-files c)))
-      (is (>= (:ratio c) 0.0)))))
+(deftest axes-list-pins-rendering-order
+  ;; UI renders the findings top-to-bottom in this order. A future
+  ;; refactor that reorders silently would change every operator's
+  ;; mental map of where to look.
+  (is (= [:small-files :delete-burden :manifest-bloat :storage-bloat]
+         (mapv first h/axes))))

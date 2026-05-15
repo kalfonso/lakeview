@@ -208,7 +208,7 @@ backend; native maintenance for customers not running Amoro.
 * **Catalog adapters** (Clojure protocol): per-catalog implementations wrapping Iceberg Java `Catalog` subclasses. The protocol is the single read surface: discovery (namespaces/tables), metadata pointer (`load-table-metadata`), schema (`load-table-schema`, `load-table-schema-json`), snapshot history (`list-snapshots`), and the operational metrics bundle (`compute-table-stats`, which walks manifests + data files for files/bytes/partitions/formats/manifests stats).
 * **Scanner/scheduler:** `core.async`\-based orchestration. Adaptive polling per table based on activity. Bounded concurrency. PostgreSQL advisory locks for cross-replica coordination.  
 * **Metadata store:** PostgreSQL schema covering catalogs, namespaces, tables, snapshots, schemas, manifests, partition specs, scan runs, derived metrics time-series, findings.  
-* **Analytics engine:** Pure Clojure functions deriving health scores, debt rankings, drift detection from raw metadata. Async post-scan computation.  
+* **Analytics engine:** Pure Clojure functions deriving per-axis health findings (`:ok` / `:watch` / `:act`), debt rankings, drift detection from raw metadata. Async post-scan computation. (Pre-#94 this produced a 0-100 composite score; that path is gone -- see `lakeview.health/assess-table`.)  
 * **REST API \+ UI:** Thin layer over derived metrics. Five views as React components on Kpow's design system.  
 * **Kpow/Flex integration:** Bidirectional with Kpow/Flex. For Iceberg tables backing Kafka topics or ingested via Apache Flink. See "Streaming integration" below.
 
@@ -223,8 +223,9 @@ means. The reference dialect is Trino.
 **Table health -- data files (per table):**
 
 Covers the small-file, total-size, and partition-count axes of the
-health score. Restricted to `content = 0` (data files); delete files
-are queried separately below to feed the delete-burden component.
+table-health findings. Restricted to `content = 0` (data files);
+delete files are queried separately below to feed the delete-burden
+finding.
 
 | SELECT  COUNT(\*) AS total\_files,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS total\_bytes,  COALESCE(AVG(file\_size\_in\_bytes), 0) AS avg\_file\_size,  COALESCE(APPROX\_PERCENTILE(file\_size\_in\_bytes, 0.5), 0) AS p50\_file\_size,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN 1 ELSE 0 END) AS small\_files,  SUM(CASE WHEN file\_size\_in\_bytes \< 33554432 THEN file\_size\_in\_bytes ELSE 0 END) AS small\_file\_bytes,  COUNT(DISTINCT partition) AS partition\_countFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \= 0; |
 | :---- |
@@ -239,12 +240,11 @@ Engines without v2 support (rare in v1's connector list) raise on
 `content > 0`; the adapter coerces the result to zero in that case
 rather than failing the scan.
 
-The delete-burden component of the health score binds to
-`delete_files / GREATEST(data_files, 1)`; `data_files` is taken from the
-table-health query above. Score = 100 when the ratio is 0, 0 when the
-ratio is >= 1, linear in between (see `lakeview.health/delete-burden-component`).
-Bytes and record counts are surfaced in the UI tooltip but do not enter the
-score.
+The delete-burden finding (see `lakeview.health/delete-burden-finding`)
+binds to `delete_files / GREATEST(data_files, 1)`:
+ratio < 0.05 -> `:ok`, 0.05 - 0.2 -> `:watch`, >= 0.2 -> `:act`.
+Bytes and record counts are surfaced in the UI tooltip but do not
+enter the severity calculation.
 
 | SELECT  COUNT(\*) AS delete\_files,  COALESCE(SUM(record\_count), 0) AS delete\_records,  COALESCE(SUM(file\_size\_in\_bytes), 0) AS delete\_bytes,  SUM(CASE WHEN content \= 1 THEN 1 ELSE 0 END) AS positional\_delete\_files,  SUM(CASE WHEN content \= 2 THEN 1 ELSE 0 END) AS equality\_delete\_filesFROM \<catalog\>.\<schema\>.\<table\>$filesWHERE content \> 0; |
 | :---- |

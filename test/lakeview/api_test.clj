@@ -153,13 +153,11 @@
 
 (deftest ^:unit trend-endpoint-returns-four-series-from-persistence
   ;; Issue #74: 30-day trend panel feeds off the metrics time-series.
-  ;; The handler must (a) resolve the catalog from `?catalog-id`,
-  ;; (b) call `read-health-trend` with the four mockup metric names,
-  ;; and (c) project per-metric points into `{:name :label :points}`
-  ;; entries that the SVG sparkline renderer expects.
+  ;; Post-#94 the composite `health.score` line is gone; the trend now
+  ;; tracks the underlying scalars (small-files / total-files /
+  ;; snapshots / total-bytes).
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
         table-row   {:id 42}
-        ;; Two distinct timestamps so each series has 2 points.
         t1   (java.time.OffsetDateTime/of 2026 4 7 12 0 0 0
                                            java.time.ZoneOffset/UTC)
         t2   (java.time.OffsetDateTime/of 2026 4 7 12 5 0 0
@@ -167,14 +165,14 @@
         stub (stub-ds {#"FROM catalogs"      catalog-row
                        #"FROM tables WHERE table_ref" table-row
                        #"FROM metrics"
-                       [{:metric-name "health.score"
-                         :observed-at t1 :value-num 62.0}
-                        {:metric-name "health.score"
-                         :observed-at t2 :value-num 70.0}
-                        {:metric-name "health.metrics.small-files"
+                       [{:metric-name "health.metrics.small-files"
                          :observed-at t1 :value-num 8120.0}
                         {:metric-name "health.metrics.small-files"
                          :observed-at t2 :value-num 7120.0}
+                        {:metric-name "health.metrics.total-files"
+                         :observed-at t1 :value-num 12450.0}
+                        {:metric-name "health.metrics.total-files"
+                         :observed-at t2 :value-num 12455.0}
                         {:metric-name "health.metrics.snapshot-count"
                          :observed-at t1 :value-num 3.0}
                         {:metric-name "health.metrics.snapshot-count"
@@ -194,21 +192,21 @@
             (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
                    (:table-ref body)))
             (is (= 30 (:days body)) "default window is 30 days"))
-          (testing "four series in the documented order"
-            (is (= ["health.score"
-                    "health.metrics.small-files"
+          (testing "four scalar series in the documented order (no composite score)"
+            (is (= ["health.metrics.small-files"
+                    "health.metrics.total-files"
                     "health.metrics.snapshot-count"
                     "health.metrics.total-bytes"]
                    (mapv :name (:series body)))))
           (testing "human label per series"
-            (is (= ["Health score" "Small files" "Snapshots" "Total bytes"]
+            (is (= ["Small files" "Total files" "Snapshots" "Total bytes"]
                    (mapv :label (:series body)))))
           (testing "points are {t v} pairs in chronological order"
-            (let [score (first (:series body))]
-              (is (= 2 (count (:points score))))
-              (is (every? #(contains? % :t) (:points score)))
-              (is (every? #(contains? % :v) (:points score)))
-              (is (= [62 70] (mapv (comp long :v) (:points score)))))))))))
+            (let [smalls (first (:series body))]
+              (is (= 2 (count (:points smalls))))
+              (is (every? #(contains? % :t) (:points smalls)))
+              (is (every? #(contains? % :v) (:points smalls)))
+              (is (= [8120 7120] (mapv (comp long :v) (:points smalls)))))))))))
 
 (deftest ^:unit trend-endpoint-respects-days-query-param
   (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
@@ -729,12 +727,15 @@
                          "class=\"content\""]]
         (is (.contains body css-class)
             (str "missing mockup class: " css-class))))
-    (testing "Health-tab specific markup from the mockup"
+    (testing "Health-tab specific markup (issue #94 -- score card retired)"
+      ;; The composite 0-100 score card was dropped in #94; the Health
+      ;; tab now hosts a file-size histogram and a findings list. Pin
+      ;; the IDs the CLJS bundle reaches into.
       (doseq [css-class ["class=\"page-header\""
                          "class=\"stats-row\""
                          "class=\"tabs\""
-                         "class=\"health-grid\""
-                         "class=\"score-card\""
+                         "id=\"health-buckets\""
+                         "id=\"health-findings\""
                          "class=\"components-card\""]]
         (is (.contains body css-class)
             (str "missing mockup class: " css-class))))

@@ -16,13 +16,19 @@
    Storage layout: per `resources/migrations/00{1..3}-*.sql`. Health
    metrics are stored one-row-per-(table_id, metric_name, observed_at)
    in the `metrics` table; the scanner expands a single
-   `lakeview.views/health-view` result into ~20 metric rows under a
-   stable `metric_name` namespace (e.g. `health.score`,
-   `health.metrics.total-files`)."
+   `lakeview.views/health-view` result into ~15 metric rows under a
+   stable `metric_name` namespace (e.g. `health.metrics.total-files`)
+   plus a `health.scan` marker row that records the scan id +
+   observed-at so reads can pivot back without scanning every row.
+
+   Issue #94 dropped the composite `health.score` row + the per-axis
+   `health.component.*` rows; findings are derived on read via
+   `lakeview.health/assess-table`."
   (:require [clojure.string :as str]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
-            [jsonista.core :as json])
+            [jsonista.core :as json]
+            [lakeview.health :as health])
   (:import (java.time Instant OffsetDateTime ZoneOffset)
            (org.postgresql.util PGobject)))
 
@@ -262,13 +268,13 @@
 
 (defn- metric-rows
   "Expand a single health-view result into the time-series rows the
-   `metrics` table expects. One row per scalar metric plus four
-   component scores plus the composite score, all under a dotted
-   `metric_name` namespace.
+   `metrics` table expects. One row per scalar metric plus a
+   `health.scan` marker row recording the scan id + observed-at; the
+   read path uses the marker as the existence gate, then re-derives
+   findings from the metrics rows via `lakeview.health/assess-table`.
 
-   `score-result` is the map returned by `lakeview.health/score-table`
-   (`:score`, `:components`); `metrics-map` is the flat metrics map."
-  [{:keys [observed-at table-id scan-run-id metrics-map score-result]}]
+   `metrics-map` is the flat metrics map."
+  [{:keys [observed-at table-id scan-run-id metrics-map]}]
   (let [base   {:observed_at observed-at
                 :table_id    table-id
                 :scan_run_id scan-run-id}
@@ -278,18 +284,10 @@
                  (assoc base
                         :metric_name (str "health.metrics." (name k))
                         :value_num (double v)))
-        comps  (for [[axis {:keys [score]}] (:components score-result)]
-                 (assoc base
-                        :metric_name (str "health.component." (name axis))
-                        :value_num (double score)
-                        :labels (->jsonb (-> (get-in score-result
-                                                     [:components axis])
-                                             (dissoc :score)))))
-        compo  (assoc base
-                      :metric_name "health.score"
-                      :value_num (double (:score score-result))
-                      :labels (->jsonb (:weights score-result)))]
-    (concat scalar comps [compo])))
+        marker (assoc base
+                      :metric_name "health.scan"
+                      :value_num 1.0)]
+    (concat scalar [marker])))
 
 (defn write-health-metrics!
   "Persist a `lakeview.views/health-view` output as a fan of rows in the
@@ -301,8 +299,7 @@
               {:observed-at  observed-at
                :table-id     table-id
                :scan-run-id  scan-run-id
-               :metrics-map  (:metrics health-view-result)
-               :score-result (:health health-view-result)})
+               :metrics-map  (:metrics health-view-result)})
         sql  (str "INSERT INTO metrics "
                   "(observed_at, table_id, metric_name, scan_run_id, "
                   " value_num, labels) "
@@ -400,26 +397,21 @@
                       {})))))
 
 (defn read-latest-health
-  "Reconstruct the latest `health-view`-shaped map for a table, by
-   pivoting the `metrics` rows back from the time-series store.
+  "Reconstruct the latest health-view-shaped map for a table by pivoting
+   `metrics` rows back from the time-series store and re-deriving the
+   findings via `lakeview.health/assess-table`.
 
-   Returns nil when no metrics exist for the table.
+   Returns nil when no scan has been recorded for the table.
 
-   `:table-ref` is the `{:catalog :schema :table}` map shape used in the
-   API response; `find-table-id` needs the canonical
-   `\"catalog.schema.name\"` string stored in `tables.table_ref`, so we
-   compose it here.
-
-   Output shape matches `docs/API.md` §4.1:
-     {:table-ref ... :metrics {...} :health {...}
+   Output shape (post-#94):
+     {:table-ref ... :metrics {...} :findings [...]
       :scan-id ... :committed-at <ISO-8601>}"
   [ds {:keys [table-ref] :as args}]
   (let [{:keys [catalog schema table]} table-ref
         table-id (or (:table-id args)
                      (find-table-id ds (str catalog "." schema "." table)))]
     (when table-id
-      (let [;; latest observed_at for this table
-            latest (-> (jdbc/execute-one!
+      (let [latest (-> (jdbc/execute-one!
                         ds
                         ["SELECT MAX(observed_at) AS observed_at
                             FROM metrics WHERE table_id = ?
@@ -430,35 +422,24 @@
         (when latest
           (let [rows (jdbc/execute!
                       ds
-                      ["SELECT metric_name, value_num, labels, scan_run_id
+                      ["SELECT metric_name, value_num, scan_run_id
                           FROM metrics
                          WHERE table_id = ? AND observed_at = ?
                            AND metric_name LIKE 'health.%'"
                        table-id latest]
                       opts)
-                composite (some #(when (= "health.score" (:metric-name %)) %) rows)
-                metrics   (->> rows
-                               (filter #(str/starts-with? (:metric-name %)
-                                                          "health.metrics."))
-                               (map (fn [{:keys [metric-name value-num]}]
-                                      [(keyword (subs metric-name
-                                                      (count "health.metrics.")))
-                                       (long value-num)]))
-                               (into {}))
-                comps     (->> rows
-                               (filter #(str/starts-with? (:metric-name %)
-                                                          "health.component."))
-                               (map (fn [{:keys [metric-name value-num labels]}]
-                                      [(keyword (subs metric-name
-                                                      (count "health.component.")))
-                                       (assoc (read-jsonb labels)
-                                              :score (long value-num))]))
-                               (into {}))]
-            (when composite
+                marker (some #(when (= "health.scan" (:metric-name %)) %) rows)
+                metrics (->> rows
+                             (filter #(str/starts-with? (:metric-name %)
+                                                        "health.metrics."))
+                             (map (fn [{:keys [metric-name value-num]}]
+                                    [(keyword (subs metric-name
+                                                    (count "health.metrics.")))
+                                     (long value-num)]))
+                             (into {}))]
+            (when marker
               {:table-ref    {:catalog catalog :schema schema :table table}
                :metrics      metrics
-               :health       {:score   (long (:value-num composite))
-                              :weights (read-jsonb (:labels composite))
-                              :components comps}
-               :scan-id      (:scan-run-id composite)
+               :findings     (:findings (health/assess-table metrics))
+               :scan-id      (:scan-run-id marker)
                :committed-at (str latest)})))))))
