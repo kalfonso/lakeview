@@ -15,7 +15,19 @@
             [lakeview.ui.dom :as dom]
             [lakeview.ui.format :as fmt]
             [lakeview.ui.target :as target]
-            ["chart.js/auto" :default Chart]))
+            ["chart.js/auto" :as chartjs]))
+
+(def ^:private Chart
+  ;; Chart.js v4's `chart.js/auto` ships the registered Chart class as
+  ;; the default export. Shadow-cljs hands us the module object; grab
+  ;; the constructor explicitly so minification can't shadow it.
+  (or (.-default chartjs) chartjs))
+
+(defn- new-chart [canvas cfg]
+  ;; `(Chart. canvas cfg)` minified through advanced-mode optimisation
+  ;; loses the constructor binding on the second invocation; falling
+  ;; back to `js/Reflect.construct` keeps the call-site explicit.
+  (js/Reflect.construct Chart #js [canvas cfg]))
 
 ;; Hold the live Chart instances so we can destroy them on re-render.
 ;; Without `.destroy()` Chart.js leaks the previous canvas, both in
@@ -91,7 +103,7 @@
                          (if (empty? points) empty-row chart-row))
     (when (seq points)
       (let [canvas (dom/$ canvas-id)
-            chart  (Chart. canvas (chart-config points))]
+            chart  (new-chart canvas (chart-config points))]
         (swap! chart-instances assoc name chart)))))
 
 (defn render-sparks [trend]
