@@ -383,6 +383,51 @@
       java.io.Closeable
       (close [_] nil))))
 
+(deftest ^:unit trend-endpoint-floors-since-at-earliest-iceberg-snapshot
+  ;; A fully-qualified table name can be dropped and recreated under the
+  ;; same fqn; `tables.id` stays the same and old metric rows persist
+  ;; alongside new ones. The trend chart must only show the live table's
+  ;; own history -- hovering should never report a value that the
+  ;; iceberg metadata never actually held. The fix gates the metric
+  ;; `:since` floor at the earliest live snapshot's committed-at-ms.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        table-row   {:id 42}
+        adapter (closeable-static-catalog
+                 {:snapshots [{:snapshot-id     1
+                               :parent-id       nil
+                               :committed-at-ms 1778000000000   ; ~2026-05-15
+                               :operation       "append"
+                               :summary         {}
+                               :schema-id       1
+                               :current?        true}]
+                  :current-snap {:snapshot-id 1 :sequence-number 1
+                                 :committed-at-ms 1778000000000
+                                 :schema-id 1}})
+        captured (atom nil)
+        stub (stub-ds {#"FROM catalogs"               catalog-row
+                       #"FROM tables WHERE table_ref" table-row
+                       #"FROM metrics"                (fn [sql-vec]
+                                                       (reset! captured sql-vec)
+                                                       [])})
+        h    (api/handler {:datasource     stub
+                           :auth           {}
+                           :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/trend"})]
+          (is (= 200 (:status r)))
+          ;; metrics SQL vector is [sql table-id since metric-name ...];
+          ;; `since` lives at index 2.
+          (let [sql-vec @captured
+                since   (nth sql-vec 2)
+                snap-ts (-> (java.time.Instant/ofEpochMilli 1778000000000)
+                            (.atOffset java.time.ZoneOffset/UTC))]
+            (is (some? since) "metrics query must bind a since-floor")
+            (is (not (.isBefore ^java.time.OffsetDateTime since snap-ts))
+                (str "since must be >= earliest iceberg snapshot "
+                     snap-ts " instead of " since))))))))
+
 (def ^:private storage-stats
   {:metrics            {:current-bytes        410000000000
                         :all-referenced-bytes 612000000000
