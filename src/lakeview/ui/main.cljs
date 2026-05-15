@@ -43,10 +43,7 @@
                      (do
                        (health/mark-refreshed!)
                        (health/show-banner "" nil)
-                       (health/render-header body)
-                       (health/render-stats body)
-                       (health/render-score-card body)
-                       (health/render-components body)
+                       (health/render body)
                        ;; Side fetches: distinct endpoints, each handles
                        ;; its own errors silently so a stalled side call
                        ;; cannot block /health.

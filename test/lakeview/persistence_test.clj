@@ -6,7 +6,9 @@
 
 (def ^:private sample-health-view
   "Mirrors the `lakeview.views/health-view` shape exactly enough that the
-   metric-rows expander can be exercised without a live engine."
+   metric-rows expander can be exercised without a live engine. Post-#94
+   there is no composite score / per-component rows; the persisted
+   payload is the flat metrics map plus a `health.scan` marker."
   {:table-ref {:catalog "iceberg" :schema "demo" :table "customers"}
    :metrics   {:total-files 12450
                :small-files 8120
@@ -22,51 +24,33 @@
                :total-manifest-bytes 18234556
                :current-bytes 410000000000
                :all-referenced-bytes 612000000000
-               :snapshot-count 87}
-   :health {:score 62
-            :weights {:small-files 0.4 :manifest-bloat 0.2
-                      :delete-burden 0.2 :storage-bloat 0.2}
-            :components {:small-files {:score 35 :ratio 0.65
-                                       :small-files 8120 :total-files 12450}
-                         :manifest-bloat {:score 80 :manifest-count 311
-                                          :avg-files-per-manifest 40.0}
-                         :delete-burden {:score 70 :ratio 0.0375
-                                         :delete-files 450 :data-files 12000}
-                         :storage-bloat {:score 50 :multiplier 1.49
-                                         :current-bytes 410000000000
-                                         :all-referenced-bytes 612000000000}}}})
+               :snapshot-count 87}})
 
 (deftest ^:unit metric-rows-fans-out-to-expected-shape
   (let [rows (#'p/metric-rows
-              {:observed-at  "2026-04-30T13:55:00Z"
-               :table-id     42
-               :scan-run-id  99
-               :metrics-map  (:metrics sample-health-view)
-               :score-result (:health sample-health-view)})
+              {:observed-at "2026-04-30T13:55:00Z"
+               :table-id    42
+               :scan-run-id 99
+               :metrics-map (:metrics sample-health-view)})
         names (->> rows (map :metric_name) set)]
 
     (testing "every whitelisted metric becomes one scalar row"
       (is (every? names (map #(str "health.metrics." (name %))
                              @#'p/metric-keys))))
 
-    (testing "each component emits one component-axis row"
-      (is (every? names ["health.component.small-files"
-                         "health.component.manifest-bloat"
-                         "health.component.delete-burden"
-                         "health.component.storage-bloat"])))
+    (testing "a single `health.scan` marker row records the scan id"
+      (is (contains? names "health.scan"))
+      (is (= 1 (count (filter #(= "health.scan" (:metric_name %)) rows)))))
 
-    (testing "the composite score is present exactly once"
-      (is (contains? names "health.score"))
-      (is (= 1 (count (filter #(= "health.score" (:metric_name %)) rows)))))
+    (testing "no composite score / component rows are written"
+      (is (not (contains? names "health.score")))
+      (is (not-any? #(.startsWith ^String % "health.component.") names)))
 
     (testing "table_id and scan_run_id are propagated"
       (is (every? #(= 42 (:table_id %)) rows))
       (is (every? #(= 99 (:scan_run_id %)) rows)))
 
     (testing "BIGINT-shaped values survive without truncation"
-      ;; the `metrics.value_num` column is DOUBLE so the byte-magnitude
-      ;; round-trip happens at read time. Here we just assert the writer
-      ;; preserves magnitude when widening to double.
       (let [bytes-row (some #(when (= "health.metrics.total-bytes"
                                       (:metric_name %)) %) rows)]
         (is (= 4.12334566677e11 (:value_num bytes-row)))))))
@@ -76,8 +60,7 @@
               {:observed-at "2026-04-30T13:55:00Z"
                :table-id    1 :scan-run-id 1
                :metrics-map {:total-files 10
-                             :small-files nil} ; skipped
-               :score-result (:health sample-health-view)})
+                             :small-files nil}})
         names (->> rows (map :metric_name) set)]
     (is (contains? names "health.metrics.total-files"))
     (is (not (contains? names "health.metrics.small-files")))))

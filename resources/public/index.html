@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <title>LakeView</title>
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="stylesheet" href="/assets/styles.css" />
+  <link rel="stylesheet" href="/assets/styles.css?v=trend2" />
   <style>
     /* Per-page additions on top of the mockup-derived /assets/styles.css.
        Anything in the mockup CSS belongs there; only live-UI specifics
@@ -125,26 +125,21 @@
       </div>
 
       <div id="tab-health" class="panel active">
-        <div class="health-grid">
-          <div class="score-card">
-            <div class="score-num" id="score-num">-</div>
-            <div class="score-grade" id="score-grade">/ 100</div>
-            <div class="score-trend" id="score-trend"></div>
-            <div class="score-refreshed" id="committed-at"></div>
+        <!-- Issue #94 dropped the 0-100 composite score. The Health
+             tab now shows per-axis findings (severity badge +
+             headline + detail) plus a file-size distribution bar so
+             operators can see the small-file problem at a glance.
+
+             `#health-buckets` is the histogram (CLJS-rendered).
+             `#health-findings` is the row list (one per axis). The
+             refreshed indicator lives next to the findings header. -->
+        <div id="health-buckets" class="storage-bar-card" style="margin-bottom:12px"></div>
+        <div class="components-card">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px">
+            <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase">Findings</div>
+            <div id="committed-at" style="font-size:10px;color:#484f58"></div>
           </div>
-          <div class="components-card">
-            <div style="display:grid;grid-template-columns:140px 1fr 60px 60px;gap:10px;align-items:baseline;margin-bottom:8px">
-              <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase">Component breakdown</div>
-              <div></div>
-              <!-- "score (0-100)" header sits in the same grid column as
-                   the per-row score, so users read the unit before the
-                   first number -- no longer a "100 = 100 deletes?" trap. -->
-              <div style="font-size:10px;color:#6e7681;letter-spacing:0.04em;text-align:right">score / 100</div>
-              <div style="font-size:10px;color:#484f58;letter-spacing:0.04em;text-align:right">weight</div>
-            </div>
-            <div id="component-rows"></div>
-            <div style="font-size:10px;color:#484f58;margin-top:8px">weighted average; higher is better</div>
-          </div>
+          <div id="health-findings"></div>
         </div>
 
         <!-- 30-day trends panel (issue #74). Sparklines for the four
@@ -299,7 +294,7 @@
      URL params drive the catalog/schema/table:
        /?catalog=iceberg-rest&schema=demo&table=orders
      Defaults match the docker-compose fixture. -->
-<script src="/js/main.js" defer></script>
+<script src="/js/main.js?v=trend2" defer></script>
 
 </body>
 </html>

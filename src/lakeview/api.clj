@@ -141,39 +141,59 @@
       (when (= 2 (alength parts))
         [(aget parts 0) (aget parts 1)]))))
 
-(defn- health-handler [{::keys [datasource]}]
-  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
-    (let [cat        (find-catalog datasource catalog-id)
-          [schema table] (split-schema-table table-ident)]
-      (cond
-        (or (nil? schema) (nil? table))
-        (problem {:status 400 :title "Invalid table identifier"
-                  :detail (str "Expected `schema.table`, got `" table-ident
-                               "`. Schemas or tables whose names contain "
-                               "`.` are not yet supported in the path "
-                               "form; use ?schema=&table= instead.")
-                  :instance (:uri req)})
+(declare default-catalog-opener)
 
-        (nil? cat)
-        (problem {:status 404 :title "Catalog not found"
-                  :detail (str "Catalog '" catalog-id "' is not registered.")
-                  :instance (:uri req)})
+(defn- health-handler
+  "Live-compute the table-health view via the catalog adapter (Iceberg
+   Java SDK). Includes the file-size buckets (#94) which are only
+   surfaced on the live path -- the persisted metric rows feed /trend
+   instead. Mirrors the /storage handler's open-adapter-per-request
+   pattern."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident
+                                 "`. Schemas or tables whose names contain "
+                                 "`.` are not yet supported in the path "
+                                 "form; use ?schema=&table= instead.")
+                    :instance (:uri req)})
 
-        :else
-        (let [tref {:catalog (:name cat) :schema schema :table table}
-              row  (p/read-latest-health datasource {:table-ref tref})]
-          (if row
-            (json-response row)
-            (problem {:status 404 :title "Table not found"
-                      :detail (str "No health metrics recorded for "
-                                   (->table-ref tref) ".")
-                      :instance (:uri req)})))))))
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (let [view (views/health-view adapter tref)]
+                    (json-response
+                     (assoc view
+                            :committed-at (str (java.time.Instant/now)))))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "health-handler: failed for %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
 
 (def ^:private trend-series
-  "Mockup-pinned series for the 30-day trend panel (issue #74).
-   Order matters -- the spark-card renders rows in this order."
-  [{:name "health.score"                   :label "Health score"}
-   {:name "health.metrics.small-files"     :label "Small files"}
+  "Series for the 30-day trend panel (issue #74).
+   Order matters -- the spark-card renders rows in this order.
+
+   Post-#94 the composite `health.score` line is gone; the trend now
+   tracks the underlying scalars directly. Operators looking for
+   per-axis severity over time follow `findings` on the Health tab."
+  [{:name "health.metrics.small-files"     :label "Small files"}
+   {:name "health.metrics.total-files"     :label "Total files"}
    {:name "health.metrics.snapshot-count"  :label "Snapshots"}
    {:name "health.metrics.total-bytes"     :label "Total bytes"}])
 
@@ -228,46 +248,73 @@
     (<= days 90) "day"
     :else        "week"))
 
-(defn- trend-handler [{::keys [datasource]}]
-  (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
-    (let [cat            (find-catalog datasource catalog-id)
-          [schema table] (split-schema-table table-ident)
-          n-days         (parse-days (query-param req "days"))
-          bucket         (bucket-for-days n-days)]
-      (cond
-        (or (nil? schema) (nil? table))
-        (problem {:status 400 :title "Invalid table identifier"
-                  :detail (str "Expected `schema.table`, got `" table-ident "`.")
-                  :instance (:uri req)})
+(defn- iceberg-earliest-snapshot-ts
+  "Earliest live-iceberg snapshot timestamp for the table, as an
+   `OffsetDateTime` in UTC, or nil if the table has no snapshots /
+   the adapter fails. Used as a floor on the trend window so metrics
+   recorded against a prior table incarnation (DROP + CREATE under
+   the same fully-qualified name keeps the same `tables.id` row) do
+   not bleed into the chart -- the trend reflects the live table's
+   own history, not the postgres row's history."
+  [open cat tref]
+  (try
+    (let [^Closeable adapter (open cat)]
+      (try
+        (let [snaps (catalog/list-snapshots adapter tref)
+              ms    (->> snaps
+                         (keep :committed-at-ms)
+                         (reduce (fn [a b] (if (< a b) a b)) Long/MAX_VALUE))]
+          (when (and (number? ms) (< ms Long/MAX_VALUE))
+            (-> (java.time.Instant/ofEpochMilli ms)
+                (.atOffset java.time.ZoneOffset/UTC))))
+        (finally (.close adapter))))
+    (catch Exception _ nil)))
 
-        (nil? cat)
-        (problem {:status 404 :title "Catalog not found"
-                  :detail (str "Catalog '" catalog-id "' is not registered.")
-                  :instance (:uri req)})
+(defn- trend-handler [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)
+            n-days         (parse-days (query-param req "days"))
+            bucket         (bucket-for-days n-days)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
 
-        :else
-        (let [tref     {:catalog (:name cat) :schema schema :table table}
-              table-id (p/find-table-id datasource (->table-ref tref))
-              since    (-> (java.time.OffsetDateTime/now java.time.ZoneOffset/UTC)
-                           (.minusDays n-days))
-              series-by-name (p/read-health-trend
-                              datasource
-                              {:table-id     table-id
-                               :metric-names (mapv :name trend-series)
-                               :since        since
-                               :bucket       bucket})
-              series   (mapv (fn [{:keys [name label]}]
-                               {:name   name
-                                :label  label
-                                :points (mapv (fn [{:keys [observed-at value-num]}]
-                                                {:t (->iso observed-at)
-                                                 :v value-num})
-                                              (get series-by-name name []))})
-                             trend-series)]
-          (json-response {:table-ref tref
-                          :days      n-days
-                          :bucket    bucket
-                          :series    series}))))))
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref     {:catalog (:name cat) :schema schema :table table}
+                table-id (p/find-table-id datasource (->table-ref tref))
+                window   (-> (java.time.OffsetDateTime/now java.time.ZoneOffset/UTC)
+                             (.minusDays n-days))
+                ice-min  (iceberg-earliest-snapshot-ts open cat tref)
+                since    (if (and ice-min (.isAfter ice-min window))
+                           ice-min
+                           window)
+                series-by-name (p/read-health-trend
+                                datasource
+                                {:table-id     table-id
+                                 :metric-names (mapv :name trend-series)
+                                 :since        since
+                                 :bucket       bucket})
+                series   (mapv (fn [{:keys [name label]}]
+                                 {:name   name
+                                  :label  label
+                                  :points (mapv (fn [{:keys [observed-at value-num]}]
+                                                  {:t (->iso observed-at)
+                                                   :v value-num})
+                                                (get series-by-name name []))})
+                               trend-series)]
+            (json-response {:table-ref tref
+                            :days      n-days
+                            :bucket    bucket
+                            :series    series})))))))
 
 (defn- snapshot-row->wire
   "Map a persisted snapshot row to the engine-shape (snake_case) the
@@ -547,9 +594,11 @@
      ;; `{schema}.{table}` joined by a dot, so we capture the whole
      ;; segment as `:table-ident` and split it inside the handler.
      ["/catalogs/:catalog-id/tables/:table-ident/health"
-      {:get (health-handler {::datasource datasource})}]
+      {:get (health-handler {::datasource     datasource
+                             ::catalog-opener catalog-opener})}]
      ["/catalogs/:catalog-id/tables/:table-ident/trend"
-      {:get (trend-handler {::datasource datasource})}]
+      {:get (trend-handler {::datasource     datasource
+                            ::catalog-opener catalog-opener})}]
      ["/catalogs/:catalog-id/tables/:table-ident/timeline"
       {:get (timeline-handler {::datasource datasource})}]
      ;; /storage live-computes via the catalog adapter (Iceberg Java

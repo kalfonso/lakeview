@@ -121,11 +121,18 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
    mockups/lakeview_ui.html so the spark-card matches the
    components-card chrome and the rows lay out left-to-right. */
 .spark-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:14px 16px}
-.spark-row{display:flex;align-items:center;gap:14px;font-size:12px;padding:6px 0;border-bottom:1px solid #1c2128}
+.spark-row{display:flex;align-items:center;gap:8px;font-size:12px;padding:6px 0;border-bottom:1px solid #1c2128}
 .spark-row:last-child{border-bottom:none}
-.spark-label{width:140px;color:#c9d1d9}
-.spark-svg{flex:1;height:30px}
-.spark-cur{font-family:'SFMono-Regular',Consolas,monospace;color:#8b949e;width:80px;text-align:right;font-size:11px}
+.spark-label{width:96px;flex-shrink:0;color:#c9d1d9}
+.spark-svg{flex:1;height:30px;min-width:0}
+.spark-cur{font-family:'SFMono-Regular',Consolas,monospace;color:#8b949e;width:72px;flex-shrink:0;text-align:right;font-size:11px}
+/* Shared time axis under the 30-day-trend panel. Same grid columns as
+   .spark-row (label / chart / current value) so the date labels sit
+   directly beneath the sparkline canvases. */
+/* Floating tooltip for the trend sparklines. Painted from
+   `lakeview.ui.panels.trend/tooltip-external` so the body contains
+   only the formatted value -- no date header. */
+.spark-tooltip{position:fixed;pointer-events:none;background:rgba(13,17,23,0.95);color:#e6edf3;border:1px solid #30363d;border-radius:4px;padding:3px 8px;font-size:12px;font-family:'SFMono-Regular',Consolas,monospace;opacity:0;transition:opacity .08s ease;z-index:1000;white-space:nowrap}
 
 /* Catalog tree in the sidebar (issue #87). A flat tree, two levels
    deep -- catalog -> namespace -> table. Click the caret to expand;
@@ -155,3 +162,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .op-replace{background:#a371f7}
 .snapshot-row{cursor:pointer}
 .snapshot-row.selected td{background:#1c2128}
+
+/* Health tab findings list (issue #94). One compact row per axis:
+   axis label / headline / severity badge. The longer "detail"
+   recommendation sits in the row's title attr so hover surfaces it
+   without growing the row height. */
+.finding-row{display:grid;grid-template-columns:130px 1fr 80px;gap:12px;align-items:center;padding:6px 0;border-bottom:1px solid #1c2128;cursor:help}
+.finding-row:last-child{border-bottom:none}
+.finding-axis{font-size:12px;color:#c9d1d9;font-weight:500}
+.finding-headline{font-size:12px;color:#e6edf3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.finding-badge-cell{text-align:right}
+.finding-row.finding-act .finding-axis{color:#f85149}
+.finding-row.finding-watch .finding-axis{color:#d29922}
+.finding-row.finding-ok .finding-axis{color:#3fb950}

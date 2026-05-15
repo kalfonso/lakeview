@@ -111,7 +111,7 @@ Loading rules:
 - Prefer thin vertical slices through every layer the change needs (catalog adapter -> query engine connector -> scanner/scheduler -> metadata store -> REST API -> UI view) over completing one layer at a time.
 - Each slice must be demoable end-to-end and covered by an integration test exercising the full path.
 - Use one of the five views (table health, change timeline, storage size, maintenance debt, schema evolution) as the natural slice unit.
-- First cut per view: single catalog, single engine (Trino-first per docs/DESIGN.md), single namespace; expand axes in follow-up slices.
+- First cut per view: single catalog, no query engine (only Iceberg SDK initially), single namespace; expand axes in follow-up slices.
 - Stub adjacent slices with fixed values or canned responses rather than block on parallel work.
 - Cut scope within a slice before cutting layers. A working narrow slice beats a broad half-built layer.
 - Persistence schema additions land in the same slice as the query that writes them and the API that serves them.

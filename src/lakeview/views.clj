@@ -55,13 +55,21 @@
 (defn health-view
   "PRD view 1: table health.
 
-   Returns {:table-ref :metrics :health} where :health is the scorer
-   output (overall :score plus per-component breakdown)."
+   Returns {:table-ref :metrics :findings :file-size-buckets}.
+
+   Issue #94 dropped the composite 0-100 score (it was misleading on
+   small tables -- a fresh table with a handful of small files read
+   as `40% healthy`). The new shape is a list of per-axis findings
+   tagged with `:ok` / `:watch` / `:act` plus the file-size
+   histogram so operators can see the distribution directly."
   [cat table-ref]
-  (let [metrics (collect-metrics cat table-ref)]
-    {:table-ref table-ref
-     :metrics   metrics
-     :health    (health/score-table metrics)}))
+  (let [stats   (catalog/compute-table-stats cat table-ref {})
+        metrics (normalize-metrics (:metrics stats))
+        {:keys [findings]} (health/assess-table metrics)]
+    {:table-ref         table-ref
+     :metrics           metrics
+     :findings          findings
+     :file-size-buckets (or (:file-size-buckets stats) [])}))
 
 (defn timeline-view
   "PRD view 2: change timeline.
@@ -128,8 +136,9 @@
 (defn debt-view
   "PRD view 4: maintenance-debt prioritization.
 
-   Score every table-ref in `table-refs`, sort by lowest health score
-   first. Caller may further trim to a top-N for UI display."
+   Rank `table-refs` by worst-axis severity first (:act > :watch >
+   :ok), then by the number of :act-severity findings each table
+   carries. Caller may further trim to a top-N for UI display."
   [cat table-refs]
   (->> table-refs
        (map (fn [tr] {:table-ref tr :metrics (collect-metrics cat tr)}))
