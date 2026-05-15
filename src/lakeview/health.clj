@@ -37,44 +37,93 @@
 (defn- format-percent [r]
   (str (Math/round (* 100.0 (double r))) "%"))
 
+;; Below-noise-floor cutoffs. A table with <100 files or <1 GiB does
+;; not have a query-performance small-file problem regardless of ratio.
+;; Above the floor, severity is driven by the per-partition fan-out
+;; (which determines planning latency + per-file open cost on the
+;; partitions queries actually hit) plus the legacy ratio rule for
+;; large under-32MiB tables that are still uniformly small.
+(def ^:private noise-floor-files 100)
+(def ^:private noise-floor-bytes 1073741824) ; 1 GiB
+
 (defn small-files-finding
   "Severity:
-     ratio < 0.3 -> :ok
-     0.3 <= ratio < 0.8 -> :watch
-     ratio >= 0.8 -> :act
+     total-files < 100 OR total-bytes < 1 GiB  -> :ok (below noise floor)
+     files-per-partition p95 >= 500            -> :act
+     files-per-partition p95 >= 100            -> :watch
+     ratio >= 0.8 AND total-files >= 1000      -> :act
+     ratio >= 0.5                              -> :watch
+     else                                      -> :ok
 
-   Headline includes the small-file count + percentage of total files,
-   plus a projected file count after compacting to a 256 MiB target.
+   Headline reports the operative number: the noise-floor message for
+   trivial tables, the worst-partition file count for real ones.
+   `:metric` carries the raw inputs so the UI can render whichever
+   number suits the operator.
 
    The PRD glossary pins the small-file threshold at 32 MiB; the
-   compaction target here is the conventional Iceberg default (256 MiB)
-   used by Spark's `RewriteDataFiles` and Glue auto-optimize."
-  [{:keys [small-files total-files total-bytes]
+   compaction target here is 256 MiB (Spark's default, also Glue
+   auto-optimize)."
+  [{:keys [small-files total-files total-bytes files-per-partition
+           plan-files-ms]
     :or   {small-files 0 total-files 0 total-bytes 0}}]
   (let [small (nonneg small-files)
         total (nonneg total-files)
         bytes (nonneg total-bytes)
         ratio (if (zero? total) 0.0 (/ small (double total)))
+        p95   (or (:p95 files-per-partition) 0)
+        maxv  (or (:max files-per-partition) 0)
         target-bytes 268435456 ; 256 MiB
         projected   (max 1 (long (Math/ceil (/ bytes (double target-bytes)))))
-        severity    (severity-from-thresholds ratio 0.3 0.8)]
-    {:axis      :small-files
-     :severity  (if (zero? total) :ok severity)
-     :headline  (if (zero? total)
-                  "no data files yet"
-                  (str small " of " total " files are under 32 MiB ("
-                       (format-percent ratio) ")"))
-     :detail    (if (or (zero? total) (zero? bytes))
-                  "Iceberg's read planner opens one task per file; small
-                   files inflate planning latency and per-file overhead.
-                   A freshly-seeded table commonly starts here -- come
-                   back after the next batch settles."
-                  (str "Compacting to a 256 MiB target would reduce the
-                        file count from " total " to roughly " projected
-                       " (" (format-percent (/ projected (double total))) " of the current count)."))
-     :metric    {:ratio ratio :small-files small :total-files total
-                 :projected-files-after-compaction projected
-                 :compaction-target-bytes target-bytes}}))
+        below-floor? (or (< total noise-floor-files)
+                         (< bytes noise-floor-bytes))
+        severity (cond
+                   below-floor?                           :ok
+                   (>= p95 500)                           :act
+                   (and (>= ratio 0.8) (>= total 1000))   :act
+                   (>= p95 100)                           :watch
+                   (>= ratio 0.5)                         :watch
+                   :else                                  :ok)
+        headline (cond
+                   (zero? total)
+                   "no data files yet"
+
+                   below-floor?
+                   (str total " files / " (Math/round (/ bytes 1048576.0))
+                        " MiB total -- below scan-impact threshold")
+
+                   (or (>= p95 100) (>= p95 500))
+                   (str "worst partition holds " maxv " files (p95 "
+                        p95 ")")
+
+                   :else
+                   (str small " of " total " files under 32 MiB ("
+                        (format-percent ratio) ")"))]
+    {:axis     :small-files
+     :severity severity
+     :headline headline
+     :detail   (cond
+                 below-floor?
+                 "Iceberg planning + per-file open cost are below the
+                  noise floor at this scale. Compaction wouldn't move
+                  any query latency."
+
+                 (= :act severity)
+                 (str "Compaction (rewrite-data-files target 256 MiB)
+                       would collapse ~" projected " files; planning
+                       time should drop in proportion.")
+
+                 :else
+                 "Watch the files-per-partition tail; act when it
+                  crosses 100.")
+     :metric   {:ratio ratio
+                :small-files small
+                :total-files total
+                :total-bytes bytes
+                :files-per-partition-p95 p95
+                :files-per-partition-max maxv
+                :plan-files-ms plan-files-ms
+                :projected-files-after-compaction projected
+                :compaction-target-bytes target-bytes}}))
 
 (defn delete-burden-finding
   "Severity:

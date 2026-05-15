@@ -156,14 +156,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .snapshot-row{cursor:pointer}
 .snapshot-row.selected td{background:#1c2128}
 
-/* Health tab findings list (issue #94). One row per axis, color-coded
-   by severity, with headline + detail under each axis label. Replaces
-   the prior `.score-card` + `.component-row` layout. */
-.finding-row{display:grid;grid-template-columns:140px 1fr 60px;gap:14px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #1c2128}
+/* Health tab findings list (issue #94). One compact row per axis:
+   axis label / headline / severity badge. The longer "detail"
+   recommendation sits in the row's title attr so hover surfaces it
+   without growing the row height. */
+.finding-row{display:grid;grid-template-columns:130px 1fr 80px;gap:12px;align-items:center;padding:6px 0;border-bottom:1px solid #1c2128;cursor:help}
 .finding-row:last-child{border-bottom:none}
-.finding-axis{font-size:12px;color:#c9d1d9;font-weight:500;padding-top:1px}
-.finding-headline{font-size:12px;color:#e6edf3}
-.finding-detail{font-size:11px;color:#6e7681;margin-top:3px;line-height:1.45}
+.finding-axis{font-size:12px;color:#c9d1d9;font-weight:500}
+.finding-headline{font-size:12px;color:#e6edf3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .finding-badge-cell{text-align:right}
 .finding-row.finding-act .finding-axis{color:#f85149}
 .finding-row.finding-watch .finding-axis{color:#d29922}

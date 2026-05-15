@@ -63,6 +63,27 @@
     (let [sorted (vec (sort sizes))]
       (nth sorted (quot (count sorted) 2)))))
 
+(defn- percentile [^doubles sorted-arr p]
+  ;; Linear-interpolation-free percentile (nearest-rank) suitable for
+  ;; the smallish partition counts v1 sees. Returns 0 when empty.
+  (let [n (alength sorted-arr)]
+    (if (zero? n)
+      0
+      (let [idx (-> (* p (dec n)) Math/round int)]
+        (aget sorted-arr (max 0 (min (dec n) idx)))))))
+
+(defn- files-per-partition-stats
+  "p50/p95/max files-per-partition. Computed from the per-partition
+   rollup; empty -> all zeros."
+  [partitions]
+  (if (empty? partitions)
+    {:p50 0 :p95 0 :max 0}
+    (let [counts (->> partitions (map :files) (mapv long) sort double-array)
+          maxv   (aget counts (dec (alength counts)))]
+      {:p50 (long (percentile counts 0.5))
+       :p95 (long (percentile counts 0.95))
+       :max (long maxv)})))
+
 (defn- partition-key
   "Render the partition struct of `df` as `transform_field=value` per
    `PartitionSpec.partitionToPath`. v1 supports a single-level partition
@@ -75,7 +96,8 @@
    into the metrics map + partition/format breakdowns. One scan, one
    pass; the file iterator is closed afterwards."
   [^Table table small-threshold]
-  (let [scan (.newScan table)]
+  (let [scan (.newScan table)
+        t0   (System/nanoTime)]
     (with-open [tasks (.planFiles scan)]
       (let [it (.iterator tasks)
             !total-files (volatile! 0)
@@ -129,7 +151,9 @@
               sizes       (persistent! @!sizes)
               parts       (persistent! @!partitions)
               fmts        (persistent! @!formats)
-              buckets     (persistent! @!buckets)]
+              buckets     (persistent! @!buckets)
+              part-rows   (vec (sort-by (fn [p] (- ^long (:bytes p))) (vals parts)))
+              plan-ms     (long (Math/round (/ (- (System/nanoTime) t0) 1000000.0)))]
           {:total-files       total-files
            :total-bytes       total-bytes
            :small-files       (long @!small-files)
@@ -139,7 +163,9 @@
                                 (long (/ total-bytes total-files))
                                 0)
            :p50-file-size     (p50 sizes)
-           :partitions        (vec (sort-by (fn [p] (- ^long (:bytes p))) (vals parts)))
+           :partitions        part-rows
+           :files-per-partition (files-per-partition-stats part-rows)
+           :plan-files-ms     plan-ms
            :file-formats      (vec (sort-by (fn [f] (- ^long (:bytes f))) (vals fmts)))
            :file-size-buckets (mapv (fn [[k _]] (get buckets k)) size-buckets)})))))
 
@@ -225,6 +251,8 @@
        :total-bytes            (:total-bytes file-info)
        :small-file-bytes       (:small-file-bytes file-info)
        :partition-count        (:partition-count file-info)
+       :files-per-partition    (:files-per-partition file-info)
+       :plan-files-ms          (:plan-files-ms file-info)
        :avg-file-size          (:avg-file-size file-info)
        :p50-file-size          (:p50-file-size file-info)
        :data-files             (:data-files m-info)

@@ -148,8 +148,12 @@
 
 (defn- finding-row [{:keys [axis severity headline detail]}]
   (let [s (name severity)
-        a (name axis)]
-    (str "<div class=\"finding-row finding-" s "\">"
+        a (name axis)
+        ;; Detail goes into the row's title attribute so hover reveals
+        ;; it without growing the row height. The row itself shows the
+        ;; axis + headline + severity badge -- enough for a scan.
+        title (dom/escape-html (str/replace (or detail "") #"\s+" " "))]
+    (str "<div class=\"finding-row finding-" s "\" title=\"" title "\">"
            "<div class=\"finding-axis\">" (dom/escape-html (case a
                                                               "small-files"   "Small files"
                                                               "delete-burden" "Delete burden"
@@ -157,9 +161,6 @@
                                                               "storage-bloat"  "Storage bloat"
                                                               a)) "</div>"
            "<div class=\"finding-headline\">" (dom/escape-html headline) "</div>"
-           "<div class=\"finding-detail\">"
-             (dom/escape-html (str/replace (or detail "") #"\s+" " "))
-           "</div>"
            "<div class=\"finding-badge-cell\"><span class=\"" (get severity-class s)
              "\">" (get severity-label s s) "</span></div>"
          "</div>")))

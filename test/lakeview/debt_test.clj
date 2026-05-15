@@ -4,9 +4,11 @@
             [lakeview.health :as h]))
 
 (def ^:private tiny-files-table
-  "Small-file debt dominates."
+  "Small-file debt dominates. Sized above the noise floor (>=100 files
+   AND >= 1 GiB) so the scale-aware small-files rule actually fires."
   {:table-ref :events
-   :metrics {:total-files 1000 :small-files 800 :total-bytes 800000000
+   :metrics {:total-files 1000 :small-files 800 :total-bytes 2147483648
+             :files-per-partition {:p50 100 :p95 600 :max 800}
              :data-files 1000 :delete-files 0
              :avg-files-per-manifest 1000 :manifest-count 1
              :current-bytes 1000000 :all-referenced-bytes 1000000}})
