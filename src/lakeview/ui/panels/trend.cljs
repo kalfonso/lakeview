@@ -54,12 +54,20 @@
 (defn- chart-config [points]
   (let [now-ms (.now js/Date)
         thirty-days-ms (* 30 24 60 60 1000)
+        window-start (- now-ms thirty-days-ms)
+        ;; Brand-new tables had nothing recorded before the first scan;
+        ;; prepend a `(window-start, 0)` anchor so the line visibly
+        ;; starts at the baseline and grows up to the first real
+        ;; measurement instead of floating across the row at the
+        ;; current value.
+        anchored (into [#js {:x window-start :y 0}]
+                       (mapv point->xy points))
         data #js {:datasets
-                  #js [#js {:data           (clj->js (mapv point->xy points))
+                  #js [#js {:data           (clj->js anchored)
                             :borderColor    line-color
                             :backgroundColor line-color
                             :borderWidth    1.5
-                            :pointRadius    (if (= 1 (count points)) 2 0)
+                            :pointRadius    (if (<= (count points) 1) 2 0)
                             :pointHoverRadius 3
                             :tension        0.2
                             :spanGaps       false}]}
@@ -70,7 +78,7 @@
                      :plugins             #js {:legend  #js {:display false}
                                                :tooltip #js {:enabled true}}
                      :scales              #js {:x #js {:type    "linear"
-                                                       :min     (- now-ms thirty-days-ms)
+                                                       :min     window-start
                                                        :max     now-ms
                                                        :display false}
                                                :y #js {:type        "linear"
