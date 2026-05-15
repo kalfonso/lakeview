@@ -51,20 +51,22 @@
   #js {:x (ms-from-iso (:t p))
        :y (js/Number (:v p))})
 
-(defn- format-ts [^js ms]
-  (let [d (js/Date. ms)]
-    (.toLocaleString d (js-obj)
-                     #js {:year "numeric" :month "short" :day "numeric"
-                          :hour "2-digit" :minute "2-digit"})))
+(defn- pad2 [n]
+  (let [s (str n)] (if (= (count s) 1) (str "0" s) s)))
 
-(defn- tooltip-title [series-name items]
-  (let [item (aget items 0)
-        x    (.-x (.-parsed item))]
-    (format-ts x)))
+(defn- yyyy-mm-dd
+  "Render `ms` (epoch milliseconds) as `YYYY-MM-DD` in the local
+   timezone. Used by the shared trend x-axis."
+  [ms]
+  (let [^js d (js/Date. ms)]
+    (str (.getFullYear d) "-"
+         (pad2 (inc (.getMonth d))) "-"
+         (pad2 (.getDate d)))))
 
-(defn- tooltip-label [series-name item]
-  (let [v (.-y (.-parsed item))]
-    (fmt/format-trend-current series-name v)))
+(defn- tooltip-label [series-name ^js item]
+  ;; Hover shows the value only -- the date lives on the shared x-axis
+  ;; at the bottom of the panel.
+  (fmt/format-trend-current series-name (.-y (.-parsed item))))
 
 (defn- chart-config [series-name points]
   (let [now-ms (.now js/Date)
@@ -101,8 +103,12 @@
                                                  (not (.-anchor?
                                                        (.-raw item))))
                                :callbacks
-                               #js {:title (fn [items]
-                                             (tooltip-title series-name items))
+                               ;; Title returning `""` suppresses the
+                               ;; date header -- the user reads dates
+                               ;; off the shared x-axis at the bottom
+                               ;; of the panel. The body is just the
+                               ;; formatted value.
+                               #js {:title (fn [_items] "")
                                     :label (fn [item]
                                              (tooltip-label series-name item))}}}
                      :scales              #js {:x #js {:type    "linear"
@@ -142,6 +148,30 @@
             chart  (new-chart canvas (chart-config name points))]
         (swap! chart-instances assoc name chart)))))
 
+(defn- render-shared-axis
+  "One date-labelled axis at the bottom of the panel so all sparklines
+   reference the same time range. Five evenly-spaced ticks across the
+   30-day window, formatted yyyy-mm-dd. Aligned with the sparkline
+   canvas column so the labels sit under the actual line, not under
+   the label or value columns."
+  [host]
+  (let [now-ms (.now js/Date)
+        thirty-days-ms (* 30 24 60 60 1000)
+        window-start (- now-ms thirty-days-ms)
+        n 4
+        ticks (for [i (range (inc n))]
+                (yyyy-mm-dd (+ window-start (* i (/ thirty-days-ms n)))))]
+    (.insertAdjacentHTML
+     host "beforeend"
+     (str "<div class=\"spark-axis\">"
+            "<div class=\"spark-label\"></div>"
+            "<div class=\"spark-axis-ticks\">"
+              (apply str (for [t ticks]
+                           (str "<span>" t "</span>")))
+            "</div>"
+            "<div class=\"spark-cur\"></div>"
+          "</div>"))))
+
 (defn render-sparks [trend]
   (let [host   (dom/$ "spark-rows")
         empty  (dom/$ "spark-empty")
@@ -154,7 +184,8 @@
       (do
         (dom/set-display! empty "none")
         (doseq [s series]
-          (render-spark-row host s))))))
+          (render-spark-row host s))
+        (render-shared-axis host)))))
 
 (defn load!
   "Fire-and-forget /trend fetch. Errors are swallowed -- the header
