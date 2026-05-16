@@ -21,6 +21,7 @@
 (defn storage-url   [t] (str (table-base t) "/storage?top-partitions=20"))
 (defn schema-url    [t] (str (table-base t) "/schema"))
 (defn schema-full-url [t] (str (table-base t) "/schema/full"))
+(defn schema-history-url [t] (str (table-base t) "/schema/history"))
 (defn snapshots-url [t] (str (table-base t) "/snapshots"))
 
 (defn namespaces-url [catalog-id]

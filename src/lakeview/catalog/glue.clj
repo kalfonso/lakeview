@@ -134,6 +134,15 @@
           table (.loadTable glue-catalog tid)]
       (ice/schema->json (.schema table))))
 
+  (list-schemas [_ table-ref]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable glue-catalog tid)]
+      (->> (.schemas table)
+           (mapv (fn [^java.util.Map$Entry e]
+                   (ice/schema->map (.getValue e) (int (.getKey e)))))
+           (sort-by :schema-id)
+           vec)))
+
   (list-snapshots [_ table-ref]
     (let [tid   (->table-identifier table-ref)
           table (.loadTable glue-catalog tid)]

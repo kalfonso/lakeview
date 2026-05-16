@@ -21,6 +21,7 @@
      5. schema-evolution    -> schema-view / current-schema-view"
   (:require [lakeview.catalog :as catalog]
             [lakeview.health :as health]
+            [lakeview.schema-evolution :as sch-evo]
             [lakeview.timeline :as timeline]))
 
 (defn- num0
@@ -203,6 +204,31 @@
                        {:name   (last ns-segments)
                         :tables (mapv :table (catalog/list-tables cat ns-segments))})
                      (catalog/list-namespaces cat))})
+
+(defn evolution-view
+  "PRD view 5 (issue #97): schema evolution timeline.
+
+   Loads every historical schema known to the table via the catalog
+   adapter and diffs adjacent pairs by stable column id. Returns:
+
+     {:table-ref ...
+      :schemas   [{:schema-id N :committed-at-ms M|nil
+                   :committed-at ISO|nil :field-count N} ...]
+      :changes   [{:schema-id N :committed-at-ms M|nil :committed-at S|nil
+                   :kind \"add\"|\"drop\"|\"rename\"|\"type\"
+                   :field S :detail S
+                   :from-type S|nil :to-type S|nil :column-id N} ...]
+      :totals    {:schema-count N :change-count N}}
+
+   `:committed-at-ms` for each schema/change is the earliest snapshot
+   timestamp at which that schema-id appears -- i.e. when the schema
+   evolution was visible to readers. Nil when no snapshot references
+   the schema yet (rare: a CREATE without any commit)."
+  [cat table-ref]
+  (let [schemas   (catalog/list-schemas cat table-ref)
+        snapshots (catalog/list-snapshots cat table-ref)]
+    (assoc (sch-evo/evolution-view-payload schemas snapshots)
+           :table-ref table-ref)))
 
 (defn schema-view
   "PRD view 5: schema evolution (legacy).
