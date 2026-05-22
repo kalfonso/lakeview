@@ -4,6 +4,7 @@
    and gates the refresh on document visibility (#69)."
   (:require [lakeview.ui.api :as api]
             [lakeview.ui.dom :as dom]
+            [lakeview.ui.panels.evolution :as evolution]
             [lakeview.ui.panels.health :as health]
             [lakeview.ui.panels.schema :as schema]
             [lakeview.ui.panels.snapshots :as snapshots]
@@ -50,6 +51,7 @@
                        (trend/load!)
                        (storage/load!)
                        (schema/load!)
+                       (evolution/load!)
                        (snapshots/load!)))))
           (.then (fn [_] (reset! in-flight false))
                  (fn [_] (reset! in-flight false)))))))

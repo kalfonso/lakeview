@@ -361,11 +361,12 @@
 (defn- closeable-static-catalog
   "Build a Closeable wrapper around a static-catalog double so the
    handlers' `(.close adapter)` works."
-  [{:keys [schema-payload schema-json snapshots current-snap stats]}]
+  [{:keys [schema-payload schema-json schemas snapshots current-snap stats]}]
   (let [inner (td/static-catalog
                {:id                 "iceberg-rest"
                 :schema-by-ref      {demo-customers-tref schema-payload}
                 :schema-json-by-ref {demo-customers-tref schema-json}
+                :schemas-by-ref     {demo-customers-tref (or schemas [])}
                 :snapshots-by-ref   {demo-customers-tref (or snapshots [])}
                 :snapshot-by-ref    {demo-customers-tref current-snap}
                 :stats-by-ref       {demo-customers-tref stats}})]
@@ -378,6 +379,7 @@
       (load-table-metadata [_ tref] (catalog/load-table-metadata inner tref))
       (load-table-schema [_ tref] (catalog/load-table-schema inner tref))
       (load-table-schema-json [_ tref] (catalog/load-table-schema-json inner tref))
+      (list-schemas [_ tref] (catalog/list-schemas inner tref))
       (list-snapshots [_ tref] (catalog/list-snapshots inner tref))
       (compute-table-stats [_ tref opts] (catalog/compute-table-stats inner tref opts))
       java.io.Closeable
@@ -427,6 +429,69 @@
             (is (not (.isBefore ^java.time.OffsetDateTime since snap-ts))
                 (str "since must be >= earliest iceberg snapshot "
                      snap-ts " instead of " since))))))))
+
+(deftest ^:unit schema-history-endpoint-shape
+  ;; Issue #97. /schema/history must return the wire shape the new UI
+  ;; tab consumes: a list of schemas (newest first) and a flat list of
+  ;; per-transition diff rows. Two schemas: a base + one with a single
+  ;; added column. The endpoint should report one `add` change for
+  ;; the new schema.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        s0 {:schema-id 0
+            :fields [{:id 1 :name "a" :type "int"
+                      :required? false :doc ""}]}
+        s1 {:schema-id 1
+            :fields [{:id 1 :name "a" :type "int"
+                      :required? false :doc ""}
+                     {:id 2 :name "b" :type "string"
+                      :required? false :doc ""}]}
+        adapter (closeable-static-catalog
+                 {:schemas   [s0 s1]
+                  :snapshots [{:snapshot-id 100 :committed-at-ms 1000
+                               :schema-id   0   :summary {}}
+                              {:snapshot-id 101 :committed-at-ms 2000
+                               :schema-id   1   :summary {}}]})
+        stub (stub-ds {#"FROM catalogs" catalog-row})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/schema/history"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (testing "table-ref + totals"
+            (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                   (:table-ref body)))
+            (is (= 2 (get-in body [:totals :schema-count]))))
+          (testing "schemas listed newest first"
+            (let [ids (mapv :schema-id (:schemas body))]
+              (is (= [1 0] ids))))
+          (testing "changes include initial-schema adds + the transition add"
+            (let [chgs   (:changes body)
+                  adds   (filter #(= "add" (:kind %)) chgs)
+                  add-b  (first (filter #(= "b" (:field %)) adds))
+                  add-a  (first (filter #(= "a" (:field %)) adds))]
+              ;; Two adds: `a` at schema 0 (creation), `b` at schema 1.
+              (is (= 2 (count adds)))
+              (is (= 2 (get-in body [:totals :change-count]) (count chgs)))
+              (is (some? add-a) "creation row for `a` at schema 0")
+              (is (= 0 (:schema-id add-a)))
+              (is (= 1 (:column-id add-a)))
+              (is (some? add-b) "transition row for `b` at schema 1")
+              (is (= 1 (:schema-id add-b)))
+              (is (= 2 (:column-id add-b)))
+              (is (string? (:committed-at add-b))
+                  "committed-at must be the ISO string of the schema's earliest snapshot"))))))))
+
+(deftest ^:unit schema-history-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/schema/history"})]
+          (is (= 404 (:status r))))))))
 
 (def ^:private storage-stats
   {:metrics            {:current-bytes        410000000000

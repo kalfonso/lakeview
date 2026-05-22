@@ -46,6 +46,14 @@
      Schema tab's \"View JSON\" popup and the `/schema/full` endpoint
      so operators can see the full recursive shape (every stable id,
      every nested field) on demand.")
+  (list-schemas [this table-ref]
+    "Return every historical schema known to the table as
+     `[{:schema-id N :fields [{:id N :name S :type S :required? bool
+                                :doc S} ...]} ...]`, sorted by
+     `:schema-id` ascending. Each `:fields` entry follows the same
+     contract as `load-table-schema` -- top-level field rows with
+     one-level-deep type expansion. Used by the schema-evolution
+     view (#97) to diff adjacent schemas by stable column id.")
   (list-snapshots [this table-ref]
     "Return the table's full snapshot list (newest first), each entry
      `{:snapshot-id N :parent-id N|nil :committed-at-ms N
