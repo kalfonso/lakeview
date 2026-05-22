@@ -1,5 +1,7 @@
 {
   "enabledPlugins": {
-    "agent-skills@addy-agent-skills": true
+    "agent-skills@addy-agent-skills": true,
+    "learning-opportunities@learning-opportunities": true,
+    "orient@learning-opportunities": true
   }
 }

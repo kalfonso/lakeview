@@ -20,15 +20,14 @@ Give platform engineering teams operational visibility into their Iceberg lakeho
 1. **Table health.** Current snapshot file count, size distribution (5-bucket histogram), small-file ratio, delete file burden, manifest bloat. Per-axis **findings** (`:ok` / `:watch` / `:act`) each with a concrete headline and the metric that produced it. Issue #94 dropped the 0-100 composite score -- a single number obscured which axis was driving the rating, and on small tables it read as "your table is 60% broken" when the real signal was "1 file under 32 MiB". Time-series trends remain (small-files, total-files, snapshots, total-bytes).  
 2. **Change timeline.** Snapshot history per table with operation type, deltas, engine info, schema id transitions. The "what happened over the weekend" view.  
 3. **Storage size inventory.** Current snapshot bytes vs total referenced bytes (time-travel retention bytes), per-partition size attribution, file format breakdown. Compression-codec breakdown and dollar-cost attribution are deferred to v2+.  
-4. **Maintenance debt prioritization.** Cross-table ranked list of tables most needing attention by small-file accumulation, snapshot bloat, delete file ratio, statistics staleness.  
+4. **Maintenance debt prioritization.** Cross-table ranked list of tables most needing attention by small-file accumulation, snapshot bloat, delete file ratio.  
 5. **Schema evolution.** Per-table schema timeline with column additions, drops, renames (tracked via stable IDs), type changes. Foundation for v3+ contracts module.
 
 ### Out of scope (v1)
 
 - Maintenance execution (compaction, expiry, orphan cleanup).  
 - Orphan file detection.  
-- Deep Puffin/statistics forensics.  
-- Data contracts enforcement.  
+- Puffin/statistics observability.   
 - AI/ML insights.  
 - Row-level data quality checks.  
 - Dollar-cost attribution for storage (per-partition or per-table). Storage view 3 surfaces bytes only; pricing/storage-class/billing-API integration is deferred to v2+.  
@@ -41,7 +40,7 @@ v1 is built and tested against; customers that exceed them get a
 sizing conversation, not a degraded product.
 
 **Scale.** A single LakeView deployment supports up to 50 catalogs,
-500 namespaces, 5,000 tables, 10,000 retained snapshots per table,
+500 namespaces, 5,000 tables, 4,032 retained snapshots per table (2 weeks, with a 5-minute commit cycle),
 and 100,000 partitions per table without horizontal scaling. Beyond
 those numbers the metadata store and scan scheduler need profiling
 work scoped per deployment.

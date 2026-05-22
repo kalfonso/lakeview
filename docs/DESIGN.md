@@ -2,7 +2,7 @@
 
 **Status:** Draft for internal review   
 **Author:** @ksague   
-**Last updated:** April 2026   
+**Last updated:** May 2026   
 **Audience:** FactorHouse engineering and leadership
 
 ## Context
@@ -55,27 +55,30 @@ Cross-catalog operational visibility for Iceberg, integrated with the streaming 
 
 The central architectural question is *how the product learns about the state of customer Iceberg tables*. This decision drives the security design, deployment model, engineering cost, and feature coverage. There are four viable options, each with trade-offs.
 
-### Option 1 — Direct metadata reading via Iceberg library
+### Option 1 — Direct metadata reading via Iceberg Java SDK
 
-Product uses the Iceberg Java library to load tables from configured catalogs and walk metadata files (metadata.json, manifest lists, manifests, Puffin) directly from object storage.
+Product uses the Iceberg Java SDK to load tables through configured catalogs (REST, Glue, etc.) and walk metadata files (metadata.json, manifest lists, manifests, Puffin). The SDK owns all file I/O via its built-in `FileIO` implementations; LakeView writes no per-storage-backend code.
+
+This is distinct from reading object storage directly (e.g. scanning an S3 prefix for `metadata.json` files without a catalog). The SDK approach requires a running catalog for table discovery and uses the catalog's credential configuration to access storage. The catalog is authoritative; discovery, table hierarchy, and metadata pointer resolution all flow through it.
 
 **Pros**
 
-* Most complete coverage: every metadata-level fact is accessible.  
-* Independent of customer query engines; works even if no engine is running.  
-* Catches metadata-level issues that queries cannot (orphan files, manifest bloat, catalog vs storage drift). (This is something [SiffletData](https://www.siffletdata.com/blog/iceberg-observability) provides)  
-* Iceberg Java library handles spec versions (v1, v2, v3) and storage backends.  
-* Can support strict storage-prefix IAM where data files are explicitly denied.
+* Most complete coverage: every metadata-level fact is accessible.
+* Independent of customer query engines; works even if no engine is running.
+* Catches metadata-level issues that queries cannot (orphan files, manifest bloat, catalog vs storage drift). (This is something [SiffletData](https://www.siffletdata.com/blog/iceberg-observability) provides)
+* SDK handles all Iceberg spec versions (v1, v2, v3) transparently — no version-parsing code to write or maintain.
+* SDK abstracts all storage backends (S3, GCS, ADLS, R2) via `FileIO` — no per-backend file I/O in LakeView.
+* Table discovery is hierarchical and authoritative through the catalog protocol; no inference from file paths.
+* Can support strict storage-prefix IAM where data files are explicitly denied and only the metadata prefix is readable.
 
 **Cons**
 
-* Requires storage credentials (S3, GCS, ADLS, R2) plus catalog credentials.  
-* More security review surface: customer must trust product with metadata-file read access.  
-* Object storage egress costs at scale (potentially cross-AZ, cross-region, cross-cloud).  
-* Metadata file parsing is heavier than SQL queries (large manifests on big tables).  
-* Higher engineering complexity per storage backend.
+* Requires both catalog credentials and storage credentials (metadata prefix only, not data files).
+* More security review surface than Option 2: customer must trust LakeView with catalog access plus S3 metadata-prefix read.
+* Manifest walk latency on large tables: reading thousands of manifests is sequential I/O with no query planner to optimise access patterns. Large tables with many small manifests are the worst case.
+* Catalog must be reachable at scan time — an unavailable catalog blocks all metric collection for its tables.
 
-**Viability:** High for customers willing to grant metadata-prefix storage access. Lower for highly regulated customers without prefix-level IAM discipline.
+**Viability:** High for customers willing to grant catalog access plus metadata-prefix storage access. Lower for highly regulated customers without prefix-level IAM discipline, who are better served by Option 2 or Option 3.
 
 ### Option 2 — Polling Iceberg metadata views via query engines
 
@@ -212,6 +215,131 @@ backend; native maintenance for customers not running Amoro.
 * **REST API \+ UI:** Thin layer over derived metrics. Five views as React components on Kpow's design system.  
 * **Kpow/Flex integration:** Bidirectional with Kpow/Flex. For Iceberg tables backing Kafka topics or ingested via Apache Flink. See "Streaming integration" below.
 
+### Architecture diagrams
+
+#### System context
+
+```mermaid
+graph TB
+    Browser(["Operator Browser"])
+
+    subgraph Customer["Customer Infrastructure"]
+        CAT_REST["Iceberg REST Catalog\n(Polaris / Nessie / Generic)"]
+        CAT_GLUE["AWS Glue Catalog"]
+        OBJ["Object Storage\n(S3 / GCS / ADLS / R2)"]
+        KPOW["Kpow\n(Kafka Observability)"]
+        FLEX["Flex\n(Flink Observability)"]
+    end
+
+    subgraph LakeView["LakeView (self-hosted container)"]
+        ADAPTERS["Catalog Adapters"]
+        CORE["Core: views · health · scanner"]
+        PG[("PostgreSQL\nMetadata Store")]
+        API_UI["REST API + ClojureScript UI"]
+    end
+
+    CAT_REST -->|"REST catalog protocol"| ADAPTERS
+    CAT_GLUE -->|"AWS SDK (Glue API)"| ADAPTERS
+    OBJ -->|"metadata.json · manifests\n(read-only, no data files)"| ADAPTERS
+    ADAPTERS --> CORE
+    CORE <--> PG
+    API_UI --> CORE
+    API_UI <--> PG
+    KPOW <-->|"bidirectional REST API"| API_UI
+    FLEX <-->|"bidirectional REST API"| API_UI
+    Browser -->|"HTTPS"| API_UI
+```
+
+#### Component architecture
+
+```mermaid
+graph LR
+    subgraph Adapters["Catalog Adapters"]
+        REST["catalog.rest\nRESTCatalog"]
+        GLUE["catalog.glue\nGlueCatalog"]
+    end
+
+    subgraph Protocol["lakeview.catalog (protocol)"]
+        PROTO["CatalogAdapter\ncompute-table-stats\nlist-snapshots\nload-table-schema\nlist-namespaces / list-tables"]
+    end
+
+    subgraph Analytics["Analytics Layer"]
+        VIEWS["lakeview.views\n5 view functions"]
+        HEALTH["lakeview.health\nassess-table · rank-debt"]
+        TIMELINE["lakeview.timeline\nanalyze"]
+        SCHEMA["catalog.iceberg-schema\nschema->map"]
+        METRICS["catalog.iceberg-metrics\ntable->stats"]
+    end
+
+    subgraph Scheduler["Scanner / Scheduler"]
+        SCANNER["lakeview.scanner\nscan-once!\ntimeline-scan-once!\nscanner-loop!"]
+        BOOTSTRAP["lakeview.bootstrap\nstartup orchestration"]
+    end
+
+    subgraph Persistence["Persistence"]
+        PERSIST["lakeview.persistence\nnext.jdbc"]
+        PG[("PostgreSQL\ncatalogs · namespaces · tables\nmetrics · scan_runs · snapshots")]
+    end
+
+    subgraph API["REST API"]
+        ROUTER["lakeview.api\nreitit-ring router\nbear-token middleware"]
+    end
+
+    subgraph UI["ClojureScript UI (re-frame)"]
+        PANELS["Health · Storage · Timeline\nSchema · Snapshots · Trend\nSidebar tree"]
+    end
+
+    REST & GLUE -->|implements| PROTO
+    PROTO --> METRICS & SCHEMA
+    METRICS & SCHEMA --> VIEWS
+    VIEWS --> HEALTH & TIMELINE
+    SCANNER --> VIEWS
+    SCANNER --> PERSIST
+    BOOTSTRAP --> SCANNER
+    PERSIST <--> PG
+    ROUTER --> VIEWS
+    ROUTER <--> PERSIST
+    PANELS -->|"GET /api/v1/..."| ROUTER
+```
+
+#### Scan pipeline
+
+```mermaid
+sequenceDiagram
+    participant Loop as scanner-loop!
+    participant Scan as scan-once!
+    participant PG as PostgreSQL
+    participant View as views/health-view
+    participant Adapter as CatalogAdapter
+    participant SDK as Iceberg Java SDK
+    participant Store as Object Storage
+
+    Loop->>Scan: tick (default every 5 min)
+    Scan->>PG: pg_try_advisory_lock(catalog-id, table-id)
+
+    alt lock acquired
+        PG-->>Scan: true
+        Scan->>PG: start-scan-run! (scan_kind=table-health)
+        Scan->>View: health-view(adapter, table-ref)
+        View->>Adapter: compute-table-stats(table-ref, {})
+        Adapter->>SDK: loadTable(table-ref)
+        SDK->>Store: fetch metadata.json
+        SDK->>Store: fetch manifest list
+        SDK->>Store: fetch manifests
+        Store-->>SDK: data-file entries (size, format, partition)
+        SDK-->>Adapter: TableMetadata + file stats
+        Adapter-->>View: metrics · partitions · file-formats · snapshots
+        View->>View: health/assess-table(metrics)
+        View-->>Scan: findings · metrics · file-size-buckets
+        Scan->>PG: write-health-metrics!
+        Scan->>PG: finish-scan-run! (status=completed)
+        Scan->>PG: pg_advisory_unlock
+    else lock busy (another replica scanning same table)
+        PG-->>Scan: false
+        Scan-->>Loop: status=skipped
+    end
+```
+
 ### Metadata reference (Iceberg Java SDK + reference SQL for the future v2+ engine path)
 
 Issue #90 moved every operational view onto the Iceberg Java SDK; the
@@ -333,19 +461,52 @@ tuple, snapshot `summary` map, or `schema_id`. DuckDB is therefore
 deferred from the v1 connector list -- see `docs/connector-duckdb-review.md`
 for the gap analysis.
 
-### 7.4 RBAC for product access to metadata views
+### 7.4 RBAC for product access to Iceberg metadata
 
-Per-engine reference grants documented in onboarding docs. Pattern: customer creates a dedicated database role/user, grants `SELECT` on metadata views only, denies `SELECT` on base tables. Where engines do not natively support this distinction at the metadata-view level, customers either grant base-table SELECT (broader access) or use direct-metadata-read mode in v3.
+Post-#90 the v1 read path is direct metadata via the Iceberg Java SDK
+(Option 1). No query engine is in the critical path. Customer IAM grants
+cover two surfaces only:
 
-Reference grant patterns to document (v1 connectors):
+**Catalog access**
 
-* Trino with Ranger/OPA: policy excluding base-table SELECT, allowing metadata-table SELECT.  
-* Snowflake: grants on `INFORMATION_SCHEMA.ICEBERG_*` views, deny on base tables.  
-* Apache Spark / Athena: catalog-level grants per Glue/Unity model.
+| Catalog type | Grant required |
+| :-- | :-- |
+| Iceberg REST | Bearer token with `CATALOG` + `LIST_NAMESPACES` + `LOAD_TABLE` privileges on the target namespaces. |
+| AWS Glue | IAM policy: `glue:GetDatabase`, `glue:GetTables`, `glue:GetTable` on the target databases. No `glue:StartCrawler` or write actions required. |
 
-Databricks SQL (USE CATALOG/SCHEMA \+ BROWSE, no SELECT on tables) is the
-cleanest native metadata-vs-data DCL split in the ecosystem; the grant
-pattern is documented when the v2 Databricks SQL connector lands.
+**Object storage access (metadata prefix only)**
+
+LakeView reads metadata files (`.metadata.json`, manifest lists,
+manifests). It never reads data files. Reference S3 IAM policy:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": ["s3:GetObject", "s3:ListBucket"],
+  "Resource": [
+    "arn:aws:s3:::my-lake/warehouse/*/metadata/*",
+    "arn:aws:s3:::my-lake"
+  ]
+}
+```
+
+Explicitly deny `s3:GetObject` on data prefixes (`/data/`) to provide
+customers a strict security boundary between metadata observability and
+data access.
+
+**v2+ engine path (deferred)**
+
+When the optional query-engine polling adapters land (Trino, Athena,
+Snowflake), the engine-side RBAC pattern is:
+- Trino with Ranger/OPA: policy allowing `$files` / `$snapshots` /
+  `$manifests` metadata-view SELECT, denying base-table SELECT.
+- Snowflake: grants on `INFORMATION_SCHEMA.ICEBERG_*` views, deny on
+  base tables.
+- Databricks SQL: `USE CATALOG` / `BROWSE` privilege — the cleanest
+  native metadata-vs-data split in the ecosystem.
+
+Reference grant scripts per catalog and engine combination will ship in
+`resources/grants/` alongside each adapter.
 
 ### Internal RBAC
 

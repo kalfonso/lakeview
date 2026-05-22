@@ -12,7 +12,7 @@ repl:
 	clojure -M:test -r
 
 # Boot the slice 1 system (REST API + UI) against the docker fixture.
-# Requires Postgres on localhost:5432 (lakeview/lakeview/lakeview) and
+# Requires Postgres on localhost:5433 (lakeview/lakeview/lakeview) and
 # the iceberg-rest container from `make fixture-up`. Post-#90 Trino
 # is no longer wired -- every metric comes off the Iceberg Java SDK
 # via the catalog adapter.
@@ -42,13 +42,13 @@ ui-test:
 # ---------- Test fixture (docker-compose Iceberg lakehouse) ----------
 # See test-fixture/README.md for what runs and how the slices use it.
 #
-# CONTAINER_CMD selects the OCI runtime CLI (`docker` by default).
-# Override to run the fixture under podman:
-#   make fixture-up CONTAINER_CMD=podman
+# CONTAINER_CMD selects the OCI runtime CLI. Auto-detected: podman if
+# available on PATH, docker otherwise. Override explicitly if needed:
+#   make fixture-up CONTAINER_CMD=docker
 # Both `<cmd> compose` and `<cmd> exec` paths honour the override.
 
 FIXTURE := test-fixture
-CONTAINER_CMD ?= docker
+CONTAINER_CMD ?= $(shell command -v podman > /dev/null 2>&1 && echo podman || echo docker)
 COMPOSE := $(CONTAINER_CMD) compose -f $(FIXTURE)/docker-compose.yml
 
 fixture-up:
