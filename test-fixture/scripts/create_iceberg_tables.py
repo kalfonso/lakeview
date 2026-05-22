@@ -6,6 +6,7 @@ This script uses PyIceberg to create tables since Trino's CREATE TABLE syntax
 doesn't support partitioning on nested struct fields.
 """
 
+import os
 import sys
 from pyiceberg.catalog import load_catalog
 from pyiceberg.schema import Schema
@@ -72,7 +73,8 @@ def create_partition_spec() -> PartitionSpec:
 
 
 def main():
-    catalog_uri = "http://localhost:8181"
+    catalog_uri = os.environ.get("CATALOG_URI", "http://localhost:8181")
+    s3_endpoint = os.environ.get("S3_ENDPOINT", "http://localhost:4566")
     namespace = "demo"
     tables = ["customers", "orders", "shipments"]
 
@@ -84,7 +86,7 @@ def main():
         **{
             "type": "rest",
             "uri": catalog_uri,
-            "s3.endpoint": "http://localhost:4566",
+            "s3.endpoint": s3_endpoint,
             "s3.access-key-id": "test",
             "s3.secret-access-key": "test",
             "s3.region": "us-east-1",
@@ -110,13 +112,13 @@ def main():
         print(f"\nCreating table: {table_identifier}")
 
         try:
-            # Check if table exists
+            # Skip if the table already exists (idempotent).
             try:
-                existing_table = catalog.load_table(table_identifier)
-                print(f"  Table {table_name} already exists, dropping...")
-                catalog.drop_table(table_identifier)
+                catalog.load_table(table_identifier)
+                print(f"  Table {table_name} already exists, skipping")
+                continue
             except Exception:
-                pass  # Table doesn't exist, that's fine
+                pass  # Table doesn't exist, create it.
 
             # Create the table with partitioning
             table = catalog.create_table(
