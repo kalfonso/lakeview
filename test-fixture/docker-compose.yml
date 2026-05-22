@@ -155,6 +155,32 @@ services:
       retries: 15
       start_period: 30s
 
+  # ---------- Iceberg demo namespace + tables setup ----------
+  # Creates the demo.{customers,orders,shipments} tables in the REST catalog
+  # before kafka-connect and lakeview start. Runs as part of compose
+  # startup so the tables are always present regardless of whether
+  # fixture-deploy was called separately from the host.
+  #
+  # Uses a pre-built image (test-fixture/iceberg-setup/Dockerfile) that
+  # bakes in pyiceberg so startup is fast after the initial `--build`.
+  # Accepts CATALOG_URI / S3_ENDPOINT so the same script works from both
+  # a Docker container (Docker-internal hostnames) and the host (localhost).
+  iceberg-demo-setup:
+    build:
+      context: ./iceberg-setup
+    container_name: iceberg-demo-setup
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+      ministack-setup:
+        condition: service_completed_successfully
+    volumes:
+      - ./scripts/create_iceberg_tables.py:/create_iceberg_tables.py:ro
+    environment:
+      CATALOG_URI: http://iceberg-rest:8181
+      S3_ENDPOINT: http://ministack:4566
+    command: python /create_iceberg_tables.py
+
   # ---------- Kafka Connect (with Iceberg sink connector) ----------
 
   kafka-connect:
@@ -169,6 +195,8 @@ services:
         condition: service_healthy
       iceberg-rest:
         condition: service_healthy
+      iceberg-demo-setup:
+        condition: service_completed_successfully
     ports:
       - "8083:8083"
     environment:
@@ -232,6 +260,8 @@ services:
     depends_on:
       iceberg-rest:
         condition: service_healthy
+      iceberg-demo-setup:
+        condition: service_completed_successfully
       lakeview-pg:
         condition: service_healthy
     ports:

@@ -2,8 +2,8 @@
 # Deploy Iceberg sink connectors to Kafka Connect.
 #
 # Prereqs: docker compose stack from test-fixture/docker-compose.yml is up.
-# Creates tables via PyIceberg (struct partitioning unsupported in Trino DDL),
-# then POSTs each connector json under test-fixture/connectors/.
+# The demo namespace and tables are created by the iceberg-demo-setup compose
+# service before kafka-connect starts; this script only deploys the connectors.
 
 set -euo pipefail
 
@@ -23,15 +23,6 @@ echo "Waiting for Iceberg REST catalog at $CATALOG_URL..."
 until curl -fs "$CATALOG_URL/v1/config" > /dev/null 2>&1; do
   sleep 5
 done
-
-echo "Creating Iceberg tables (PyIceberg)..."
-VENV="$FIXTURE_DIR/.venv"
-if [ ! -d "$VENV" ]; then
-  python3 -m venv "$VENV"
-  "$VENV/bin/pip" install --quiet --upgrade pip
-  "$VENV/bin/pip" install --quiet "pyiceberg[s3fs]==0.8.1"
-fi
-"$VENV/bin/python" "$SCRIPT_DIR/create_iceberg_tables.py"
 
 echo "Deploying Iceberg sink connectors..."
 for f in "$CONNECTORS_DIR"/*.json; do
