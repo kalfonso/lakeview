@@ -455,6 +455,42 @@
                           :detail (.getMessage e)
                           :instance (:uri req)})))))))))
 
+(defn- evolution-handler
+  "Schema-evolution timeline for a table (issue #97). Loads every
+   historical schema known to iceberg via the catalog adapter, then
+   diffs adjacent schemas by stable column id to produce the
+   add/drop/rename/type-change rows the UI tab renders."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
+
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (json-response (-> (views/evolution-view adapter tref)
+                                     (assoc :table-ref tref)))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "evolution-handler: failed for %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
+
 (defn- schema-full-handler
   "Return the full Iceberg-native JSON schema for the table. Backs the
    Schema tab's \"View JSON\" popup. The body is the raw string from
@@ -619,6 +655,12 @@
      ["/catalogs/:catalog-id/tables/:table-ident/schema/full"
       {:get (schema-full-handler {::datasource     datasource
                                   ::catalog-opener catalog-opener})}]
+     ;; /schema/history returns the per-schema add/drop/rename/type-
+     ;; change rows the Schema-evolution tab (issue #97) renders. Diffs
+     ;; adjacent schemas by stable Iceberg column id.
+     ["/catalogs/:catalog-id/tables/:table-ident/schema/history"
+      {:get (evolution-handler {::datasource     datasource
+                                ::catalog-opener catalog-opener})}]
      ;; /snapshots returns the table's snapshot list (newest first)
      ;; loaded through the catalog adapter (Iceberg SDK). Backs the
      ;; Snapshots tab (issue #86); each row carries the Iceberg

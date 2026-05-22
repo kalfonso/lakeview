@@ -1,5 +1,6 @@
 .PHONY: test repl clean run \
         fixture-up fixture-up-glue fixture-down fixture-clean fixture-deploy fixture-generate \
+        fixture-evolve-schema \
         fixture-status fixture-verify \
         ui-dev ui-release ui-test \
         ui-up ui-up-wait ui-down
@@ -73,6 +74,18 @@ fixture-deploy:
 DURATION ?= 300
 fixture-generate:
 	DURATION=$(DURATION) $(FIXTURE)/scripts/run-khaos.sh
+
+# Evolve the demo `customers` table to populate the Schema-evolution
+# tab (#97) with add / type-change / rename rows. Idempotent: rerunning
+# converges to the same schema. Reuses the PyIceberg venv that
+# fixture-deploy created; if it's missing the script prints the
+# remediation step.
+fixture-evolve-schema:
+	@if [ ! -x "$(FIXTURE)/.venv/bin/python" ]; then \
+		echo "PyIceberg venv missing; run 'make fixture-deploy' first."; \
+		exit 1; \
+	fi
+	$(FIXTURE)/.venv/bin/python $(FIXTURE)/scripts/evolve_demo_schema.py
 
 fixture-status:
 	$(COMPOSE) ps

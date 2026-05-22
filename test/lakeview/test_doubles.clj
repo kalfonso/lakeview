@@ -9,6 +9,7 @@
 (defrecord StaticCatalog [id namespaces tables-by-ns
                           snapshot-by-ref metadata-by-ref
                           schema-by-ref schema-json-by-ref
+                          schemas-by-ref
                           snapshots-by-ref stats-by-ref]
   catalog/CatalogAdapter
   (catalog-id [_] id)
@@ -18,6 +19,7 @@
   (load-table-metadata [_ table-ref] (get metadata-by-ref table-ref))
   (load-table-schema [_ table-ref] (get schema-by-ref table-ref))
   (load-table-schema-json [_ table-ref] (get schema-json-by-ref table-ref))
+  (list-schemas [_ table-ref] (get schemas-by-ref table-ref []))
   (list-snapshots [_ table-ref] (get snapshots-by-ref table-ref []))
   (compute-table-stats [_ table-ref _opts] (get stats-by-ref table-ref)))
 
@@ -27,15 +29,19 @@
     :snapshot-by-ref {tref {...}} :metadata-by-ref {tref {...}}
     :schema-by-ref {tref {:schema-id N :fields [...]}}
     :schema-json-by-ref {tref \"{...}\"}
+    :schemas-by-ref {tref [{:schema-id N :fields [...]} ...]}
     :snapshots-by-ref {tref [{...} ...]}
     :stats-by-ref {tref {:metrics {...} :partitions [...] ...}}}"
   [{:keys [id namespaces tables-by-ns snapshot-by-ref metadata-by-ref
-           schema-by-ref schema-json-by-ref snapshots-by-ref stats-by-ref]
+           schema-by-ref schema-json-by-ref schemas-by-ref
+           snapshots-by-ref stats-by-ref]
     :or   {id :test namespaces [] tables-by-ns {}
            snapshot-by-ref {} metadata-by-ref {}
            schema-by-ref {} schema-json-by-ref {}
+           schemas-by-ref {}
            snapshots-by-ref {} stats-by-ref {}}}]
   (->StaticCatalog id namespaces tables-by-ns
                    snapshot-by-ref metadata-by-ref
                    schema-by-ref schema-json-by-ref
+                   schemas-by-ref
                    snapshots-by-ref stats-by-ref))

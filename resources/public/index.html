@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <title>LakeView</title>
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="stylesheet" href="/assets/styles.css?v=trend2" />
+  <link rel="stylesheet" href="/assets/styles.css?v=evo1" />
   <style>
     /* Per-page additions on top of the mockup-derived /assets/styles.css.
        Anything in the mockup CSS belongs there; only live-UI specifics
@@ -121,6 +121,7 @@
         <div class="tab active" data-tab="health">Health</div>
         <div class="tab" data-tab="storage">Storage</div>
         <div class="tab" data-tab="schema">Schema</div>
+        <div class="tab" data-tab="schema-evolution">Schema evolution</div>
         <div class="tab" data-tab="snapshots">Snapshots</div>
       </div>
 
@@ -250,6 +251,29 @@
                       white-space:pre-wrap;word-break:break-word"></pre>
         </div>
       </div>
+      <!-- Schema evolution tab (issue #97 / mockup line 558). Diffs
+           every historical iceberg schema by stable column id and
+           lists adds / drops / renames / type changes one row per
+           change. CLJS panel `lakeview.ui.panels.evolution` populates
+           `#evolution-rows` from /schema/history on tab activation. -->
+      <div id="tab-schema-evolution" class="panel">
+        <div class="table-wrap">
+          <div class="section-head">
+            <span class="section-head-title"
+                  id="evolution-head">Schema evolution - tracked via stable column IDs</span>
+            <span id="evolution-totals" class="mono"
+                  style="margin-left:auto;color:#484f58;font-size:11px"></span>
+          </div>
+          <div id="evolution-rows"></div>
+          <div id="evolution-empty"
+               style="font-size:11px;color:#484f58;text-align:center;padding:18px 0;display:none">
+            no schema changes recorded yet
+          </div>
+        </div>
+        <div style="font-size:11px;color:#6e7681;margin-top:8px">
+          renames detected by stable column ID across schema versions; type changes flagged when stored type differs
+        </div>
+      </div>
       <div id="tab-snapshots" class="panel">
         <!-- Snapshots tab (issue #86 / mockup line 556). Loaded
              through the catalog adapter (Iceberg Java SDK). Click a
@@ -294,7 +318,7 @@
      URL params drive the catalog/schema/table:
        /?catalog=iceberg-rest&schema=demo&table=orders
      Defaults match the docker-compose fixture. -->
-<script src="/js/main.js?v=trend2" defer></script>
+<script src="/js/main.js?v=evo1" defer></script>
 
 </body>
 </html>
