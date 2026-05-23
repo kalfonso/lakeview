@@ -564,6 +564,65 @@
                           :detail (.getMessage e)
                           :instance (:uri req)})))))))))
 
+(defn- parse-non-neg-long
+  "Parse a query-string value as a long >= 0, returning `default` on
+   nil/blank/garbage."
+  [s default]
+  (if (or (nil? s) (= "" s))
+    default
+    (try
+      (let [n (Long/parseLong s)]
+        (if (neg? n) default n))
+      (catch Exception _ default))))
+
+(defn- info-handler
+  "Table-info tab data (issue #100). One round trip pulls every
+   field the metadata pane renders plus the orphan-files rollup.
+
+   `?older-than-days=` (default 3) is the floor on file mtime for
+   orphan detection -- files younger than the cutoff are skipped to
+   avoid flagging in-flight commits. `?max-files=` (default 500)
+   caps the flat orphan list so the response stays bounded.
+
+   Orphan detection lists every file under the table location, which
+   is comparatively expensive; the UI is expected to fetch this
+   endpoint on tab activation rather than on every poll tick."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)
+            days           (parse-non-neg-long (query-param req "older-than-days") 3)
+            max-files      (parse-non-neg-long (query-param req "max-files") 500)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
+
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}
+                cat-type (:type cat)]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (json-response
+                   (views/info-view adapter cat-type tref
+                                    {:older-than-days days
+                                     :max-files       max-files}))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "info-handler: failed for %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
+
 (defn- namespaces-handler
   "Return the catalog's namespace/table tree (issue #87): one entry per
    namespace with its table names. Single-level only; hierarchical
@@ -668,7 +727,15 @@
      ;; roundtrip.
      ["/catalogs/:catalog-id/tables/:table-ident/snapshots"
       {:get (snapshots-handler {::datasource     datasource
-                                ::catalog-opener catalog-opener})}]]]
+                                ::catalog-opener catalog-opener})}]
+     ;; /info backs the Table-info tab (issue #100). Pairs the iceberg
+     ;; metadata pointer (uuid, format-version, sort-order, location,
+     ;; current snapshot id, catalog type) with the orphan-files
+     ;; rollup. Defaults to `older-than-days=3` so in-flight commits
+     ;; do not flag as orphans.
+     ["/catalogs/:catalog-id/tables/:table-ident/info"
+      {:get (info-handler {::datasource     datasource
+                           ::catalog-opener catalog-opener})}]]]
    {}))
 
 (defn handler

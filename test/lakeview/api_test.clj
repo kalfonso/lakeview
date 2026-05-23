@@ -361,7 +361,8 @@
 (defn- closeable-static-catalog
   "Build a Closeable wrapper around a static-catalog double so the
    handlers' `(.close adapter)` works."
-  [{:keys [schema-payload schema-json schemas snapshots current-snap stats]}]
+  [{:keys [schema-payload schema-json schemas snapshots current-snap stats
+           metadata orphans]}]
   (let [inner (td/static-catalog
                {:id                 "iceberg-rest"
                 :schema-by-ref      {demo-customers-tref schema-payload}
@@ -369,7 +370,9 @@
                 :schemas-by-ref     {demo-customers-tref (or schemas [])}
                 :snapshots-by-ref   {demo-customers-tref (or snapshots [])}
                 :snapshot-by-ref    {demo-customers-tref current-snap}
-                :stats-by-ref       {demo-customers-tref stats}})]
+                :stats-by-ref       {demo-customers-tref stats}
+                :metadata-by-ref    {demo-customers-tref metadata}
+                :orphans-by-ref     {demo-customers-tref orphans}})]
     (reify
       catalog/CatalogAdapter
       (catalog-id [_] (catalog/catalog-id inner))
@@ -382,6 +385,7 @@
       (list-schemas [_ tref] (catalog/list-schemas inner tref))
       (list-snapshots [_ tref] (catalog/list-snapshots inner tref))
       (compute-table-stats [_ tref opts] (catalog/compute-table-stats inner tref opts))
+      (detect-orphan-files [_ tref opts] (catalog/detect-orphan-files inner tref opts))
       java.io.Closeable
       (close [_] nil))))
 
@@ -491,6 +495,123 @@
       (fn []
         (let [r (h {:request-method :get
                     :uri "/api/v1/catalogs/missing/tables/demo.customers/schema/history"})]
+          (is (= 404 (:status r))))))))
+
+(deftest ^:unit info-endpoint-shape
+  ;; Issue #100. /info bundles the iceberg metadata pointer (uuid,
+  ;; format-version, location, sort-order, current snapshot id) with
+  ;; the orphan-files rollup. Catalog type comes from the catalogs
+  ;; row, not from iceberg.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        metadata    {:uuid               "f4d2-8b3a-...-deadbeef"
+                     :location           "s3://bucket/wh/demo.db/customers"
+                     :metadata-location  "s3://bucket/wh/demo.db/customers/metadata/v3.metadata.json"
+                     :format-version     2
+                     :schema-id          1
+                     :partition-spec-id  0
+                     :sort-order-id      0
+                     :sort-order         "unsorted"
+                     :current-snapshot-id "8827491023"}
+        orphans     {:supported?      true
+                     :total-files     2
+                     :total-bytes     20480
+                     :older-than-days 3
+                     :older-than-ms   1
+                     :location        "s3://bucket/wh/demo.db/customers"
+                     :partitions      [{:partition "event_date=2026-05-21"
+                                        :files     2 :bytes 20480}]
+                     :files           [{:path "s3://bucket/wh/demo.db/customers/data/event_date=2026-05-21/orphan-1.parquet"
+                                        :bytes 10240
+                                        :partition "event_date=2026-05-21"
+                                        :created-at-ms 1}
+                                       {:path "s3://bucket/wh/demo.db/customers/data/event_date=2026-05-21/orphan-2.parquet"
+                                        :bytes 10240
+                                        :partition "event_date=2026-05-21"
+                                        :created-at-ms 1}]
+                     :notes           []}
+        adapter     (closeable-static-catalog {:metadata metadata
+                                               :orphans  orphans})
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/info"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (testing "table-ref echoed"
+            (is (= {:catalog "iceberg-rest" :schema "demo" :table "customers"}
+                   (:table-ref body))))
+          (testing "metadata pane fields"
+            (let [m (:metadata body)]
+              (is (= "f4d2-8b3a-...-deadbeef" (:uuid m)))
+              (is (= 2 (:format-version m)))
+              (is (= "s3://bucket/wh/demo.db/customers" (:location m)))
+              (is (= "unsorted" (:sort-order m)))
+              (is (= "8827491023" (:current-snapshot-id m)))
+              (is (= "rest" (:catalog-type m))
+                  "catalog type is sourced from the catalogs row, not iceberg")))
+          (testing "orphans pane fields"
+            (let [o (:orphans body)]
+              (is (true? (:supported? o)))
+              (is (= 2 (:total-files o)))
+              (is (= 20480 (:total-bytes o)))
+              (is (= 1 (count (:partitions o))))
+              (is (= "event_date=2026-05-21"
+                     (-> o :partitions first :partition))))))))))
+
+(deftest ^:unit info-endpoint-respects-older-than-days
+  ;; Query-string override should propagate to detect-orphan-files. We
+  ;; capture the opts the adapter receives by reifying directly here
+  ;; (the static catalog discards opts).
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "glue"}
+        captured (atom nil)
+        adapter (reify
+                  catalog/CatalogAdapter
+                  (catalog-id [_] "iceberg-rest")
+                  (list-namespaces [_] [])
+                  (list-tables [_ _ns] [])
+                  (current-snapshot [_ _t] nil)
+                  (load-table-metadata [_ _t]
+                    {:uuid "u" :format-version 2 :location "s3://x"
+                     :sort-order "unsorted"})
+                  (load-table-schema [_ _t] nil)
+                  (load-table-schema-json [_ _t] nil)
+                  (list-schemas [_ _t] [])
+                  (list-snapshots [_ _t] [])
+                  (compute-table-stats [_ _t _o] nil)
+                  (detect-orphan-files [_ _t opts]
+                    (reset! captured opts)
+                    {:supported? true :total-files 0 :total-bytes 0
+                     :older-than-days (:older-than-days opts)
+                     :location "s3://x" :partitions [] :files [] :notes []})
+                  java.io.Closeable
+                  (close [_] nil))
+        stub (stub-ds {#"FROM catalogs" catalog-row})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (testing "?older-than-days=0 overrides default"
+          (let [r (h {:request-method :get
+                      :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/info"
+                      :query-string "older-than-days=0"})]
+            (is (= 200 (:status r)))
+            (is (= 0 (:older-than-days @captured)))))
+        (testing "default is 3 when not specified"
+          (let [r (h {:request-method :get
+                      :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/info"})]
+            (is (= 200 (:status r)))
+            (is (= 3 (:older-than-days @captured)))))))))
+
+(deftest ^:unit info-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/info"})]
           (is (= 404 (:status r))))))))
 
 (def ^:private storage-stats

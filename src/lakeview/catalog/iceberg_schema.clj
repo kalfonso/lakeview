@@ -12,7 +12,7 @@
    Operators who need the full recursive shape pull it via the separate
    full-JSON endpoint (`SchemaParser.toJson`)."
   (:require [clojure.string :as str])
-  (:import (org.apache.iceberg Schema SchemaParser)
+  (:import (org.apache.iceberg Schema SchemaParser SortOrder Table)
            (org.apache.iceberg.types Type Types$ListType Types$MapType
                                      Types$NestedField Types$StructType)))
 
@@ -75,3 +75,29 @@
    and the Schema tab's \"View JSON\" popup."
   ^String [^Schema schema]
   (SchemaParser/toJson schema))
+
+(defn sort-order->str
+  "Render an Iceberg `SortOrder` as the human-readable expression the
+   Table-info tab (#100) surfaces, e.g.
+   `order_id ASC NULLS LAST, region DESC NULLS FIRST`.
+
+   Returns `unsorted` for the spec's reserved id-0 sentinel (a table
+   that has never had a sort order set). Falls back to the column id
+   when the field id is no longer resolvable in the table's schema --
+   handles the rare case of a sort-order field pointing at a since-
+   dropped column."
+  ^String [^Table table]
+  (let [^SortOrder so (.sortOrder table)]
+    (if (or (nil? so) (zero? (.orderId so)) (.isEmpty (.fields so)))
+      "unsorted"
+      (let [^Schema sch (.schema table)
+            parts (mapv (fn [f]
+                          (let [src (.sourceId f)
+                                col (or (.findColumnName sch src)
+                                        (str "id=" src))
+                                dir (.name (.direction f))
+                                no  (-> (.name (.nullOrder f))
+                                        (str/replace "_" " "))]
+                            (str col " " dir " " no)))
+                        (.fields so))]
+        (str/join ", " parts)))))

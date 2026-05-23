@@ -205,6 +205,35 @@
                         :tables (mapv :table (catalog/list-tables cat ns-segments))})
                      (catalog/list-namespaces cat))})
 
+(defn info-view
+  "PRD addendum (#100): Table-info tab data.
+
+   Pulls every iceberg-side field the Table-metadata pane needs from
+   `load-table-metadata` (uuid, format-version, location, sort-order,
+   current snapshot id) and the orphan-files rollup from
+   `detect-orphan-files`. `:catalog-type` flows in from the caller --
+   it lives on the catalog row, not the iceberg table.
+
+   Output:
+     {:table-ref ...
+      :metadata {:uuid :format-version :location :sort-order
+                 :current-snapshot-id :catalog-type
+                 :partition-spec-id :sort-order-id
+                 :metadata-location}
+      :orphans  {:supported? bool :total-files N :total-bytes N
+                 :older-than-days N :location S
+                 :partitions [...] :files [...] :notes [...]}}"
+  [cat catalog-type table-ref opts]
+  (let [meta (catalog/load-table-metadata cat table-ref)
+        orph (catalog/detect-orphan-files cat table-ref opts)]
+    {:table-ref table-ref
+     :metadata  (-> (select-keys meta
+                                 [:uuid :format-version :location :sort-order
+                                  :current-snapshot-id :partition-spec-id
+                                  :sort-order-id :metadata-location])
+                    (assoc :catalog-type catalog-type))
+     :orphans   orph}))
+
 (defn evolution-view
   "PRD view 5 (issue #97): schema evolution timeline.
 

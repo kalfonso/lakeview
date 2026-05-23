@@ -12,7 +12,8 @@
    `lakeview.engine`)."
   (:require [lakeview.catalog :as catalog]
             [lakeview.catalog.iceberg-metrics :as ice-metrics]
-            [lakeview.catalog.iceberg-schema :as ice])
+            [lakeview.catalog.iceberg-schema :as ice]
+            [lakeview.orphan-files :as orphans])
   (:import (java.io Closeable)
            (org.apache.iceberg HasTableOperations Snapshot Table)
            (org.apache.iceberg.catalog Namespace TableIdentifier)
@@ -62,13 +63,18 @@
 
 (defn- table-metadata->map [^Table table]
   (let [ops      (.operations ^HasTableOperations table)
-        metadata (.current ops)]
-    {:metadata-location (.metadataFileLocation metadata)
-     :format-version    (.formatVersion metadata)
-     :schema-id         (.schemaId (.schema table))
-     :partition-spec-id (.specId (.spec table))
-     :sort-order-id     (.orderId (.sortOrder table))
-     :properties        (into {} (.properties table))}))
+        metadata (.current ops)
+        cur-snap (.currentSnapshot table)]
+    {:uuid               (.uuid metadata)
+     :location           (.location table)
+     :metadata-location  (.metadataFileLocation metadata)
+     :format-version     (.formatVersion metadata)
+     :schema-id          (.schemaId (.schema table))
+     :partition-spec-id  (.specId (.spec table))
+     :sort-order-id      (.orderId (.sortOrder table))
+     :sort-order         (ice/sort-order->str table)
+     :current-snapshot-id (when cur-snap (str (.snapshotId cur-snap)))
+     :properties         (into {} (.properties table))}))
 
 (defn- build-properties
   "Translate adapter config into the property map RESTCatalog expects.
@@ -140,6 +146,11 @@
     (let [tid   (->table-identifier table-ref)
           table (.loadTable rest-catalog tid)]
       (ice-metrics/table->stats table opts)))
+
+  (detect-orphan-files [_ table-ref opts]
+    (let [tid   (->table-identifier table-ref)
+          table (.loadTable rest-catalog tid)]
+      (orphans/detect table opts)))
 
   Closeable
   (close [_]
