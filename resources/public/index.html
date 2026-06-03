@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <title>LakeView</title>
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="stylesheet" href="/assets/styles.css?v=info1" />
+  <link rel="stylesheet" href="/assets/styles.css?v=partitions1" />
   <style>
     /* Per-page additions on top of the mockup-derived /assets/styles.css.
        Anything in the mockup CSS belongs there; only live-UI specifics
@@ -122,6 +122,7 @@
         <div class="tab" data-tab="storage">Storage</div>
         <div class="tab" data-tab="schema">Schema</div>
         <div class="tab" data-tab="schema-evolution">Schema evolution</div>
+        <div class="tab" data-tab="partitions">Partitions</div>
         <div class="tab" data-tab="snapshots">Snapshots</div>
         <div class="tab" data-tab="info">Table info</div>
       </div>
@@ -275,6 +276,44 @@
           renames detected by stable column ID across schema versions; type changes flagged when stored type differs
         </div>
       </div>
+      <!-- Partitions tab (issue #104 / mockup line 570). Loaded
+           through the catalog adapter (Iceberg Java SDK) via
+           /partitions. Default view: last 10 partitions sorted by
+           partition key descending, with a search filter and a
+           configurable limit. -->
+      <div id="tab-partitions" class="panel">
+        <div class="table-wrap">
+          <div class="section-head">
+            <span class="section-head-title" id="partitions-head">- partitions</span>
+            <span style="margin-left:auto;display:flex;align-items:center;gap:10px">
+              <label for="partitions-limit"
+                     style="font-size:11px;color:#6e7681">show</label>
+              <input id="partitions-limit" type="number" min="1" max="500"
+                     value="10"
+                     style="background:#0d1117;border:1px solid #21262d;border-radius:5px;color:#c9d1d9;padding:4px 6px;font-size:12px;width:64px" />
+              <input class="search-box" id="partitions-search"
+                     placeholder="Filter partitions..." />
+            </span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>partition value</th>
+                <th class="num">files</th>
+                <th class="num">records</th>
+                <th class="num">size</th>
+                <th style="width:160px">relative size</th>
+              </tr>
+            </thead>
+            <tbody id="partitions-rows"></tbody>
+          </table>
+          <div id="partitions-empty"
+               style="font-size:11px;color:#484f58;text-align:center;padding:18px 0;display:none">
+            no partitions match
+          </div>
+        </div>
+      </div>
+
       <div id="tab-snapshots" class="panel">
         <!-- Snapshots tab (issue #86 / mockup line 556). Loaded
              through the catalog adapter (Iceberg Java SDK). Click a
@@ -372,7 +411,7 @@
      URL params drive the catalog/schema/table:
        /?catalog=iceberg-rest&schema=demo&table=orders
      Defaults match the docker-compose fixture. -->
-<script src="/js/main.js?v=info1" defer></script>
+<script src="/js/main.js?v=partitions1" defer></script>
 
 </body>
 </html>

@@ -25,6 +25,18 @@
 (defn snapshots-url [t] (str (table-base t) "/snapshots"))
 (defn info-url      [t] (str (table-base t) "/info"))
 
+(defn partitions-url
+  "Build the /partitions URL. `limit` is the row cap; `search` is an
+   optional substring filter on the partition key. Both flow into the
+   server query so the wire payload is already trimmed for render."
+  ([t] (partitions-url t 10 nil))
+  ([t limit search]
+   (let [base   (str (table-base t) "/partitions?limit="
+                     (js/encodeURIComponent (str (or limit 10))))]
+     (if (and search (pos? (.-length (str search))))
+       (str base "&search=" (js/encodeURIComponent search))
+       base))))
+
 (defn namespaces-url [catalog-id]
   (str "/api/v1/catalogs/" (js/encodeURIComponent catalog-id) "/namespaces"))
 

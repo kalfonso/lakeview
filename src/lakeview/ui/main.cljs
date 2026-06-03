@@ -7,6 +7,7 @@
             [lakeview.ui.panels.evolution :as evolution]
             [lakeview.ui.panels.health :as health]
             [lakeview.ui.panels.info :as info]
+            [lakeview.ui.panels.partitions :as partitions]
             [lakeview.ui.panels.schema :as schema]
             [lakeview.ui.panels.snapshots :as snapshots]
             [lakeview.ui.panels.storage :as storage]
@@ -53,7 +54,8 @@
                        (storage/load!)
                        (schema/load!)
                        (evolution/load!)
-                       (snapshots/load!)))))
+                       (snapshots/load!)
+                       (partitions/load!)))))
           (.then (fn [_] (reset! in-flight false))
                  (fn [_] (reset! in-flight false)))))))
 
@@ -72,6 +74,7 @@
   (schema/wire!)
   (snapshots/wire!)
   (info/wire-activation!)
+  (partitions/wire!)
   ;; Sidebar table clicks need to re-fire the data loaders against
   ;; the new target. We pass the load fn in here to avoid a cyclic
   ;; dependency between sidebar and main.
@@ -80,6 +83,7 @@
                                   ;; Table-info cache so the next tab
                                   ;; activation re-fetches /info.
                                   (info/invalidate!)
+                                  (partitions/invalidate!)
                                   (load!)))
   (sidebar/wire!)
   (sidebar/highlight-tree-table)

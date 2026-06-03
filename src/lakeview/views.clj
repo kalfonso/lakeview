@@ -19,7 +19,8 @@
      3. storage-size        -> storage-view
      4. maintenance-debt    -> debt-view
      5. schema-evolution    -> schema-view / current-schema-view"
-  (:require [lakeview.catalog :as catalog]
+  (:require [clojure.string :as str]
+            [lakeview.catalog :as catalog]
             [lakeview.health :as health]
             [lakeview.schema-evolution :as sch-evo]
             [lakeview.timeline :as timeline]))
@@ -133,6 +134,46 @@
      :snapshot-count       (num0 (:snapshot-count metrics))
      :partitions           (vec (take top-partitions (:partitions stats)))
      :file-formats         (vec (:file-formats stats))}))
+
+(def ^:private default-partitions-limit 10)
+
+(defn partitions-view
+  "Partitions tab data (issue #104 / mockup line 570).
+
+   Returns the partition list sorted by partition key descending
+   (most recent first for date-style partitions like `event_date=...`)
+   with an optional substring search filter and a configurable limit.
+
+   Output:
+     {:table-ref ...
+      :partitions       [{:partition :files :bytes :records} ...]
+      :partition-count  N   ; total partitions across the table
+      :filtered-count   N   ; after search, before limit
+      :limit            N   ; applied limit (default 10)
+      :search           S}  ; echo of the applied filter, \"\" when none
+
+   `opts` accepts:
+     :limit   default 10
+     :search  case-insensitive substring filter on the partition key"
+  [cat table-ref {:keys [limit search]}]
+  (let [stats     (catalog/compute-table-stats cat table-ref {})
+        all       (or (:partitions stats) [])
+        sorted    (vec (sort-by :partition (fn [a b] (compare b a)) all))
+        needle    (some-> search str/lower-case)
+        filtered  (if (seq needle)
+                    (filterv (fn [p]
+                               (-> (or (:partition p) "")
+                                   str/lower-case
+                                   (str/includes? needle)))
+                             sorted)
+                    sorted)
+        lim       (or limit default-partitions-limit)]
+    {:table-ref       table-ref
+     :partitions      (vec (take lim filtered))
+     :partition-count (count all)
+     :filtered-count  (count filtered)
+     :limit           lim
+     :search          (or search "")}))
 
 (defn debt-view
   "PRD view 4: maintenance-debt prioritization.

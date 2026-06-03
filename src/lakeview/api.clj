@@ -575,6 +575,73 @@
         (if (neg? n) default n))
       (catch Exception _ default))))
 
+(def ^:private default-partitions-limit 10)
+(def ^:private max-partitions-limit     500)
+
+(defn- parse-partitions-limit
+  "Resolve `?limit=N` for the /partitions endpoint. Defaults to 10 (the
+   issue's `last 10 partitions` default); clamps above 500 so a runaway
+   client cannot ask for an unbounded list; 0/invalid falls back to
+   the default."
+  [v]
+  (let [n (try (Integer/parseInt (or v "")) (catch Exception _ nil))]
+    (cond
+      (or (nil? n) (<= n 0))     default-partitions-limit
+      (> n max-partitions-limit) max-partitions-limit
+      :else                      n)))
+
+(defn- url-decode [^String s]
+  (when s
+    (java.net.URLDecoder/decode s "UTF-8")))
+
+(defn- partitions-handler
+  "Partitions tab data (issue #104).
+
+   Returns the partition list sorted by partition key descending --
+   `event_date=2026-05-21` ahead of `event_date=2026-05-20`, so the
+   default top-10 reads as the most recent partitions for the common
+   date-partitioned table.
+
+   `?limit=N` (default 10) caps the returned list; `?search=str` is a
+   case-insensitive substring filter on the partition key applied
+   before the limit. The wire shape carries the total partition count
+   and the filtered count so the UI can render `12 of 1,432 partitions`
+   without a second roundtrip."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)
+            limit          (parse-partitions-limit (query-param req "limit"))
+            search         (some-> (query-param req "search") url-decode)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
+
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (json-response
+                   (views/partitions-view adapter tref
+                                          {:limit  limit
+                                           :search search}))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "partitions-handler: failed for %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
+
 (defn- info-handler
   "Table-info tab data (issue #100). One round trip pulls every
    field the metadata pane renders plus the orphan-files rollup.
@@ -728,6 +795,14 @@
      ["/catalogs/:catalog-id/tables/:table-ident/snapshots"
       {:get (snapshots-handler {::datasource     datasource
                                 ::catalog-opener catalog-opener})}]
+     ;; /partitions backs the Partitions tab (issue #104). Sorted by
+     ;; partition key desc so the default top-10 reads as the most
+     ;; recent partitions for date-partitioned tables. `?limit=N` caps
+     ;; the list; `?search=str` is a case-insensitive substring filter
+     ;; on the partition key applied before the limit.
+     ["/catalogs/:catalog-id/tables/:table-ident/partitions"
+      {:get (partitions-handler {::datasource     datasource
+                                 ::catalog-opener catalog-opener})}]
      ;; /info backs the Table-info tab (issue #100). Pairs the iceberg
      ;; metadata pointer (uuid, format-version, sort-order, location,
      ;; current snapshot id, catalog type) with the orphan-files

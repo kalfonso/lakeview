@@ -155,6 +155,75 @@
     (is (= 2 (count (:partitions result)))
         "top-partitions caps the list")))
 
+(deftest partitions-view-sorts-key-desc-and-defaults-to-10
+  ;; Issue #104: the Partitions tab lists the "last N" partitions,
+  ;; defined as the partition keys that sort last in lex order so a
+  ;; date-style partition like `event_date=2026-05-21` lands above
+  ;; `event_date=2026-05-20`. Default limit is 10 per the issue.
+  (let [parts (vec
+               (for [i (range 1 16)]
+                 {:partition (str "event_date=2026-05-" (format "%02d" i))
+                  :files i :bytes (* i 1000) :records (* i 100)}))
+        stats  {:metrics {} :partitions parts}
+        cat    (td/static-catalog {:stats-by-ref {tref stats}})
+        result (views/partitions-view cat tref {})]
+    (is (= tref (:table-ref result)))
+    (is (= 15 (:partition-count result)))
+    (is (= 15 (:filtered-count result)))
+    (is (= 10 (:limit result)))
+    (is (= "" (:search result)))
+    (testing "sorted by partition key desc -- newest dates first"
+      (let [keys-out (mapv :partition (:partitions result))]
+        (is (= "event_date=2026-05-15" (first keys-out)))
+        (is (= "event_date=2026-05-06" (last keys-out)))
+        (is (= 10 (count keys-out)))))))
+
+(deftest partitions-view-honours-limit
+  (let [parts  [{:partition "p=c" :files 1 :bytes 100 :records 1}
+                {:partition "p=b" :files 1 :bytes 100 :records 1}
+                {:partition "p=a" :files 1 :bytes 100 :records 1}]
+        stats  {:metrics {} :partitions parts}
+        cat    (td/static-catalog {:stats-by-ref {tref stats}})
+        result (views/partitions-view cat tref {:limit 2})]
+    (is (= 2 (count (:partitions result))))
+    (is (= ["p=c" "p=b"] (mapv :partition (:partitions result))))
+    (is (= 2 (:limit result)))))
+
+(deftest partitions-view-substring-search-case-insensitive
+  (let [parts  [{:partition "country=US" :files 5 :bytes 500 :records 10}
+                {:partition "country=UK" :files 3 :bytes 300 :records 8}
+                {:partition "country=DE" :files 2 :bytes 200 :records 4}]
+        stats  {:metrics {} :partitions parts}
+        cat    (td/static-catalog {:stats-by-ref {tref stats}})
+        result (views/partitions-view cat tref {:search "uk"})]
+    (testing "filter is case-insensitive substring on the partition key"
+      (is (= ["country=UK"] (mapv :partition (:partitions result))))
+      (is (= 1 (:filtered-count result)))
+      (is (= 3 (:partition-count result)))
+      (is (= "uk" (:search result))))))
+
+(deftest partitions-view-search-then-limit
+  (let [parts  (vec
+                (for [i (range 1 20)]
+                  {:partition (str "day=2026-05-" (format "%02d" i))
+                   :files 1 :bytes 100 :records 10}))
+        stats  {:metrics {} :partitions parts}
+        cat    (td/static-catalog {:stats-by-ref {tref stats}})
+        result (views/partitions-view cat tref {:search "2026-05-1"
+                                                :limit 3})]
+    (testing "search narrows to 10 (2026-05-10..19); limit caps at 3"
+      (is (= 10 (:filtered-count result)))
+      (is (= 3 (count (:partitions result))))
+      (is (= ["day=2026-05-19" "day=2026-05-18" "day=2026-05-17"]
+             (mapv :partition (:partitions result)))))))
+
+(deftest partitions-view-empty-table
+  (let [cat    (td/static-catalog {:stats-by-ref {tref {:metrics {}}}})
+        result (views/partitions-view cat tref {})]
+    (is (= 0 (:partition-count result)))
+    (is (= 0 (:filtered-count result)))
+    (is (= [] (:partitions result)))))
+
 (deftest debt-view-orders-by-lowest-score
   (let [bad  {:metrics {:total-files 100 :small-files 90 :total-bytes 1
                         :small-file-bytes 1 :partition-count 1

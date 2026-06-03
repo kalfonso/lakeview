@@ -194,6 +194,48 @@
       (is (= "application/problem+json"
              (get-in resp [:headers "Content-Type"]))))))
 
+(deftest ^:integration partitions-endpoint-end-to-end
+  ;; Issue #104: the Partitions tab walks data files through the same
+  ;; adapter the storage view uses. Same fixture seeding -- once
+  ;; `make fixture-generate` has run, `demo.customers` has at least
+  ;; one partition; the endpoint must return the contract the UI
+  ;; tab consumes (sorted list + totals + limit echo).
+  (if (skip-full?)
+    (println "[skip] partitions-integration -- iceberg-rest or Postgres unreachable")
+    (let [datasource (ds)
+          _          (migrations/migrate! {:jdbcUrl pg-url})
+          {:keys [catalog-name]} (seed-table! datasource)
+          handler (api/handler {:datasource datasource :auth {}})
+          call    (fn [qs]
+                    (let [uri (str "/api/v1/catalogs/" catalog-name
+                                   "/tables/demo.customers/partitions")]
+                      (handler (cond-> {:request-method :get :uri uri}
+                                 qs (assoc :query-string qs)))))
+          resp    (call nil)
+          body    (ljson/read (:body resp))]
+      (is (= 200 (:status resp)) (str "body=" (:body resp)))
+      (is (= "application/json; charset=utf-8"
+             (get-in resp [:headers "Content-Type"])))
+      (testing "default response carries the totals + 10-row cap"
+        (is (= {:catalog catalog-name :schema "demo" :table "customers"}
+               (:table-ref body)))
+        (is (integer? (:partition-count body)))
+        (is (integer? (:filtered-count body)))
+        (is (= 10 (:limit body)))
+        (is (= "" (:search body)))
+        (is (vector? (:partitions body)))
+        (is (<= (count (:partitions body)) 10)))
+      (testing "row shape: partition + files + records + bytes"
+        (doseq [p (:partitions body)]
+          (is (contains? p :partition))
+          (is (integer? (:files p)))
+          (is (integer? (:bytes p)))
+          (is (integer? (:records p)))))
+      (testing "?limit=2 caps the response"
+        (let [body2 (ljson/read (:body (call "limit=2")))]
+          (is (= 2 (:limit body2)))
+          (is (<= (count (:partitions body2)) 2)))))))
+
 (deftest ^:integration storage-endpoint-end-to-end
   ;; Issue #79: the storage view live-computes. Post-#90 it goes
   ;; through the catalog adapter (Iceberg SDK) rather than a query
