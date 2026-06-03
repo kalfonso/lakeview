@@ -6,6 +6,7 @@
             [lakeview.ui.dom :as dom]
             [lakeview.ui.panels.evolution :as evolution]
             [lakeview.ui.panels.health :as health]
+            [lakeview.ui.panels.info :as info]
             [lakeview.ui.panels.schema :as schema]
             [lakeview.ui.panels.snapshots :as snapshots]
             [lakeview.ui.panels.storage :as storage]
@@ -70,10 +71,16 @@
   (tabs/wire!)
   (schema/wire!)
   (snapshots/wire!)
+  (info/wire-activation!)
   ;; Sidebar table clicks need to re-fire the data loaders against
   ;; the new target. We pass the load fn in here to avoid a cyclic
   ;; dependency between sidebar and main.
-  (sidebar/set-on-table-click! (fn [_ _ _] (load!)))
+  (sidebar/set-on-table-click! (fn [_ _ _]
+                                  ;; New table picked: invalidate the
+                                  ;; Table-info cache so the next tab
+                                  ;; activation re-fetches /info.
+                                  (info/invalidate!)
+                                  (load!)))
   (sidebar/wire!)
   (sidebar/highlight-tree-table)
   (dom/on (dom/$ "btn-sync") "click" (fn [_] (load!)))

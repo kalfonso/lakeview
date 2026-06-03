@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <title>LakeView</title>
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="stylesheet" href="/assets/styles.css?v=evo1" />
+  <link rel="stylesheet" href="/assets/styles.css?v=info1" />
   <style>
     /* Per-page additions on top of the mockup-derived /assets/styles.css.
        Anything in the mockup CSS belongs there; only live-UI specifics
@@ -123,6 +123,7 @@
         <div class="tab" data-tab="schema">Schema</div>
         <div class="tab" data-tab="schema-evolution">Schema evolution</div>
         <div class="tab" data-tab="snapshots">Snapshots</div>
+        <div class="tab" data-tab="info">Table info</div>
       </div>
 
       <div id="tab-health" class="panel active">
@@ -307,6 +308,59 @@
         </div>
       </div>
 
+      <!-- Table info tab (issue #100 / mockup line 713). Two info-cards:
+           the Iceberg metadata pointer (uuid, format-version, location,
+           sort-order, current snapshot, catalog type) and the
+           orphan-files rollup (count + bytes + per-partition table).
+           Scheduler-sync from the mockup is deliberately omitted per
+           the issue scope. CLJS panel `lakeview.ui.panels.info`
+           populates the elements from /info on tab activation. -->
+      <div id="tab-info" class="panel">
+        <div class="info-grid">
+          <div class="info-card">
+            <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Table metadata</div>
+            <div class="info-rows">
+              <table>
+                <tr><td>Table UUID</td><td class="mono" id="info-uuid">-</td></tr>
+                <tr><td>Format version</td><td id="info-format-version">-</td></tr>
+                <tr><td>Location</td><td class="mono" style="font-size:10px" id="info-location">-</td></tr>
+                <tr><td>Current snapshot</td><td class="mono" id="info-current-snapshot">-</td></tr>
+                <tr><td>Sort order</td><td class="mono" id="info-sort-order">-</td></tr>
+                <tr><td>Catalog type</td><td id="info-catalog-type">-</td></tr>
+              </table>
+            </div>
+          </div>
+          <div class="info-card">
+            <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">
+              <div style="font-size:11px;color:#6e7681;text-transform:uppercase;letter-spacing:0.06em">Orphan files</div>
+              <div id="info-orphan-foot" style="font-size:10px;color:#484f58">cutoff: -</div>
+            </div>
+            <div class="info-rows">
+              <table>
+                <tr><td>Orphan files</td><td class="mono" id="info-orphan-count">-</td></tr>
+                <tr><td>Total size</td><td class="mono" id="info-orphan-bytes">-</td></tr>
+              </table>
+            </div>
+            <div id="info-orphan-empty"
+                 style="font-size:11px;color:#484f58;text-align:center;padding:8px 0;display:none">
+              no orphans detected
+            </div>
+            <div id="info-orphan-note"
+                 style="font-size:11px;color:#d29922;padding:6px 0;display:none"></div>
+            <table id="info-orphan-table" class="data-table" style="margin-top:8px;display:none">
+              <thead>
+                <tr>
+                  <th>partition</th>
+                  <th class="num">files</th>
+                  <th class="num">size</th>
+                </tr>
+              </thead>
+              <tbody id="info-orphan-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
 </div>
@@ -318,7 +372,7 @@
      URL params drive the catalog/schema/table:
        /?catalog=iceberg-rest&schema=demo&table=orders
      Defaults match the docker-compose fixture. -->
-<script src="/js/main.js?v=evo1" defer></script>
+<script src="/js/main.js?v=info1" defer></script>
 
 </body>
 </html>

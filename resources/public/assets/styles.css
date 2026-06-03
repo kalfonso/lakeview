@@ -190,3 +190,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 .diff-kind-type{color:#d29922;font-size:12px}
 .diff-field{color:#c9d1d9;font-family:'SFMono-Regular',Consolas,monospace;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .diff-detail{color:#8b949e;font-family:'SFMono-Regular',Consolas,monospace;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Table info tab (issue #100 / mockup line 713). Two info-cards side
+   by side: Iceberg metadata pointer and orphan-files rollup. Cribbed
+   verbatim from mockups/lakeview_ui.html so the visual matches the
+   mockup. */
+.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.info-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:12px 14px}
+.info-rows table{width:100%;font-size:12px;border-collapse:collapse}
+.info-rows td{padding:4px 0;vertical-align:top}
+.info-rows td:first-child{color:#6e7681;white-space:nowrap;padding-right:16px;width:140px}
+.info-rows td:last-child{color:#c9d1d9;word-break:break-all}

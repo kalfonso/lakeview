@@ -29,9 +29,20 @@
      for the table's current snapshot, or nil if the table has no snapshots.")
   (load-table-metadata [this table-ref]
     "Return a map describing the table's full Iceberg metadata pointer:
-     {:metadata-location :format-version :schema-id :partition-spec-id
-      :sort-order-id :properties}. Used by the schema-evolution view (PRD
-     view 5) where metadata-view queries are insufficient.")
+     {:uuid :location :metadata-location :format-version :schema-id
+      :partition-spec-id :sort-order-id :sort-order :current-snapshot-id
+      :properties}.
+
+     `:uuid` is the iceberg `TableMetadata` uuid (stable across renames).
+     `:location` is the storage prefix that owns the table's data /
+     metadata files. `:sort-order` is the human-readable sort-order
+     expression (`field-name DIR NULL-ORDER, ...`) or the literal
+     `unsorted` for sort-order id 0. `:current-snapshot-id` is a string
+     so the 64-bit id survives the JavaScript number range.
+
+     Backs the schema-evolution view (#97) and the Table-info tab
+     (#100) -- callers that only need the metadata pointer can ignore
+     the new fields.")
   (load-table-schema [this table-ref]
     "Return the table's current Iceberg schema as
      {:schema-id N
@@ -70,7 +81,38 @@
      `{:metrics {...} :partitions [...] :file-formats [...]
        :snapshots [...] :latest-added-bytes N}`. See
      `lakeview.catalog.iceberg-metrics/table->stats` for the contract.
-     `opts` accepts `:small-file-threshold-bytes` (default 32 MiB)."))
+     `opts` accepts `:small-file-threshold-bytes` (default 32 MiB).")
+  (detect-orphan-files [this table-ref opts]
+    "Walk the table's iceberg metadata chain to build the set of files
+     still referenced, then list every file that physically lives
+     under the table location and report the set difference.
+
+     Returns `{:total-files N :total-bytes N
+               :older-than-days N
+               :older-than-ms N
+               :location S :supported? bool
+               :partitions [{:partition S :files N :bytes N} ...]
+               :files [{:path S :bytes N :partition S
+                        :created-at-ms N|nil} ...]
+               :notes [S ...]}`.
+
+     `:partitions` rolls each orphan up by its `<key>=<value>` segment
+     under the table's `data/` prefix. Orphans outside `data/` (stray
+     `metadata/...` files) bucket as `(non-data)` so they remain
+     visible without polluting partition stats.
+
+     `:supported?` is false when the underlying FileIO cannot
+     enumerate the storage prefix (e.g. HadoopFileIO without FS
+     fallback wired in); `:notes` carries an operator-readable reason
+     and the rest of the payload is zeroed.
+
+     `opts` accepts:
+       :older-than-days  default 3 -- files newer than `now - N days`
+                         are not reported. Set to 0 to surface every
+                         unreferenced file (useful for demos, noisy
+                         in production due to in-flight commits).
+       :max-files        default 500 -- cap on the flat `:files` list
+                         to bound the response size."))
 
 (defn table-ref?
   "Predicate: is `x` a well-formed table reference?"

@@ -23,6 +23,7 @@
 (defn schema-full-url [t] (str (table-base t) "/schema/full"))
 (defn schema-history-url [t] (str (table-base t) "/schema/history"))
 (defn snapshots-url [t] (str (table-base t) "/snapshots"))
+(defn info-url      [t] (str (table-base t) "/info"))
 
 (defn namespaces-url [catalog-id]
   (str "/api/v1/catalogs/" (js/encodeURIComponent catalog-id) "/namespaces"))
