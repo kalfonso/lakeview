@@ -497,6 +497,95 @@
                     :uri "/api/v1/catalogs/missing/tables/demo.customers/schema/history"})]
           (is (= 404 (:status r))))))))
 
+;; ----- Partitions tab (#104) ------------------------------------------
+
+(def ^:private partitions-stats
+  {:metrics    {}
+   :partitions (vec
+                (for [i (range 1 16)]
+                  {:partition (str "event_date=2026-05-" (format "%02d" i))
+                   :files     i
+                   :bytes     (* i 1000)
+                   :records   (* i 100)}))})
+
+(deftest ^:unit partitions-endpoint-shape
+  ;; Issue #104. /partitions returns the partition list sorted by
+  ;; key desc with the totals the UI header consumes.
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        adapter     (closeable-static-catalog {:stats partitions-stats})
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_] adapter)})]
+    (with-stub stub
+      (fn []
+        (let [r    (h {:request-method :get
+                       :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/partitions"})
+              body (ljson/read (:body r))]
+          (is (= 200 (:status r)) (str "body=" (:body r)))
+          (is (= demo-customers-tref (:table-ref body)))
+          (testing "totals + default limit echoed for the UI header"
+            (is (= 15 (:partition-count body)))
+            (is (= 15 (:filtered-count body)))
+            (is (= 10 (:limit body)))
+            (is (= "" (:search body))))
+          (testing "default limit caps at 10 and sort is partition key desc"
+            (is (= 10 (count (:partitions body))))
+            (is (= "event_date=2026-05-15"
+                   (-> body :partitions first :partition)))))))))
+
+(deftest ^:unit partitions-endpoint-respects-limit-and-search
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        adapter     (closeable-static-catalog {:stats partitions-stats})
+        h           (api/handler {:datasource stub :auth {}
+                                  :catalog-opener (fn [_] adapter)})
+        call (fn [qs]
+               (let [r (h {:request-method :get
+                           :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/partitions"
+                           :query-string qs})]
+                 (ljson/read (:body r))))]
+    (with-stub stub
+      (fn []
+        (testing "?limit=3 caps the list"
+          (let [body (call "limit=3")]
+            (is (= 3 (count (:partitions body))))
+            (is (= 3 (:limit body)))))
+        (testing "?limit=0 falls back to default 10"
+          (let [body (call "limit=0")]
+            (is (= 10 (:limit body)))))
+        (testing "?limit=10000 clamps to 500"
+          (let [body (call "limit=10000")]
+            (is (= 500 (:limit body)))))
+        (testing "?search=2026-05-1 narrows then ?limit caps"
+          ;; Substring "2026-05-1" hits the six dates 10..15 (`05-01`
+          ;; renders as `2026-05-01`, not `2026-05-1`).
+          (let [body (call "limit=4&search=2026-05-1")]
+            (is (= 6 (:filtered-count body)))
+            (is (= 4 (count (:partitions body))))
+            (is (= "2026-05-1" (:search body)))))))))
+
+(deftest ^:unit partitions-endpoint-404-when-catalog-missing
+  (let [stub (stub-ds {#"FROM catalogs" nil})
+        h    (api/handler {:datasource stub :auth {}
+                           :catalog-opener (fn [_] nil)})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/missing/tables/demo.customers/partitions"})]
+          (is (= 404 (:status r))))))))
+
+(deftest ^:unit partitions-endpoint-502-when-adapter-fails
+  (let [catalog-row {:id 7 :name "iceberg-rest" :type "rest"}
+        stub        (stub-ds {#"FROM catalogs" catalog-row})
+        h           (api/handler
+                     {:datasource stub :auth {}
+                      :catalog-opener (fn [_] (throw (ex-info "boom" {})))})]
+    (with-stub stub
+      (fn []
+        (let [r (h {:request-method :get
+                    :uri "/api/v1/catalogs/iceberg-rest/tables/demo.customers/partitions"})]
+          (is (= 502 (:status r))))))))
+
 (deftest ^:unit info-endpoint-shape
   ;; Issue #100. /info bundles the iceberg metadata pointer (uuid,
   ;; format-version, location, sort-order, current snapshot id) with
@@ -1033,6 +1122,19 @@
                       "data-catalog=\"iceberg-rest\""]]
         (is (.contains body marker)
             (str "missing catalog-tree marker: " marker))))
+
+    (testing "Partitions tab is wired live (issue #104)"
+      ;; Tab strip entry + panel container + table body + limit/search
+      ;; controls all need to be in the served HTML; the CLJS panel
+      ;; reaches into the IDs to render rows and bind events.
+      (doseq [marker ["data-tab=\"partitions\""
+                      "id=\"tab-partitions\""
+                      "id=\"partitions-head\""
+                      "id=\"partitions-rows\""
+                      "id=\"partitions-limit\""
+                      "id=\"partitions-search\""]]
+        (is (.contains body marker)
+            (str "missing partitions marker: " marker))))
 
     (testing "Snapshots tab is wired live (issue #86)"
       ;; Replaces the per-snapshot placeholder card with a live table
