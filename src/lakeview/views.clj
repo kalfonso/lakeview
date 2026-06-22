@@ -300,6 +300,46 @@
     (assoc (sch-evo/evolution-view-payload schemas snapshots)
            :table-ref table-ref)))
 
+(defn statistics-view
+  "Statistics tab: column-level statistics, Puffin/NDV presence, and
+   bounds-overlap analysis for query troubleshooting.
+
+   Output:
+     {:table-ref    ...
+      :total-files  N
+      :files-no-stats N
+      :column-stats [{:field-id :name :type :files-with-bounds :coverage
+                      :null-sum :value-sum :null-pct :size-sum
+                      :overlap-score :global-min :global-max} ...]
+      :puffin       {:files [...] :has-current? bool}
+      :findings     [{:axis :severity :headline :detail :metric} ...]}"
+  [cat table-ref]
+  (let [stats      (catalog/compute-table-stats cat table-ref {})
+        col-raw    (or (:column-stats stats) [])
+        puffin     (or (:puffin-stats stats) {:files [] :has-current? false})
+        total      (or (get-in stats [:metrics :total-files]) 0)
+        no-stats   (or (:files-no-stats stats) 0)
+        schema     (catalog/load-table-schema cat table-ref)
+        field-map  (into {} (map (fn [f] [(:id f) f]) (:fields schema)))
+        col-stats  (mapv (fn [raw]
+                           (let [f (get field-map (:field-id raw) {})]
+                             (assoc raw
+                                    :name     (or (:name f) (str "id=" (:field-id raw)))
+                                    :type     (or (:type f) "unknown")
+                                    :required? (boolean (:required? f)))))
+                         col-raw)
+        {:keys [findings]} (health/assess-statistics
+                            {:column-stats  col-stats
+                             :puffin        puffin
+                             :total-files   total
+                             :files-no-stats no-stats})]
+    {:table-ref      table-ref
+     :total-files    total
+     :files-no-stats no-stats
+     :column-stats   col-stats
+     :puffin         puffin
+     :findings       findings}))
+
 (defn schema-view
   "PRD view 5: schema evolution (legacy).
 

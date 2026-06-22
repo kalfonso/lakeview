@@ -10,6 +10,7 @@
             [lakeview.ui.panels.partitions :as partitions]
             [lakeview.ui.panels.schema :as schema]
             [lakeview.ui.panels.snapshots :as snapshots]
+            [lakeview.ui.panels.statistics :as statistics]
             [lakeview.ui.panels.storage :as storage]
             [lakeview.ui.panels.trend :as trend]
             [lakeview.ui.sidebar :as sidebar]
@@ -75,15 +76,16 @@
   (snapshots/wire!)
   (info/wire-activation!)
   (partitions/wire!)
+  (statistics/wire-activation!)
   ;; Sidebar table clicks need to re-fire the data loaders against
   ;; the new target. We pass the load fn in here to avoid a cyclic
   ;; dependency between sidebar and main.
   (sidebar/set-on-table-click! (fn [_ _ _]
-                                  ;; New table picked: invalidate the
-                                  ;; Table-info cache so the next tab
-                                  ;; activation re-fetches /info.
+                                  ;; New table picked: invalidate lazy-loaded
+                                  ;; tab caches so the next activation re-fetches.
                                   (info/invalidate!)
                                   (partitions/invalidate!)
+                                  (statistics/invalidate!)
                                   (load!)))
   (sidebar/wire!)
   (sidebar/highlight-tree-table)

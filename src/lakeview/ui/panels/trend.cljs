@@ -40,7 +40,7 @@
 
 (def ^:private row-height-px       30)
 (def ^:private axis-row-height-px  50)
-(def ^:private line-color          "#10b981")
+(def ^:private line-color          "#818cf8")
 (def ^:private tooltip-el-id       "spark-tooltip")
 
 (defn- destroy-all! []
@@ -129,7 +129,7 @@
            :display true
            :grid    #js {:display false :drawBorder false}
            :border  #js {:display false}
-           :ticks   #js {:color    "#8b949e"
+           :ticks   #js {:color    "#9ca3af"
                          :font     #js {:size 11
                                         :family "SFMono-Regular,Consolas,monospace"}
                          :maxRotation 0
@@ -191,7 +191,7 @@
         height-px (if last? axis-row-height-px row-height-px)
         empty-row (str "<div class=\"spark-row\">"
                          "<div class=\"spark-label\">" label "</div>"
-                         "<div class=\"spark-svg\" style=\"color:#484f58;"
+                         "<div class=\"spark-svg\" style=\"color:#9ca3af;"
                               "font-size:11px;text-align:center\">awaiting more points</div>"
                          "<div class=\"spark-cur\">" cur-text "</div>"
                        "</div>")

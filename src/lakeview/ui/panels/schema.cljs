@@ -24,7 +24,7 @@
                      "<td class=\"num mono\">"
                        (if (nil? (:id f)) "-" (dom/escape-html (:id f)))
                      "</td>"
-                     "<td style=\"color:#e6edf3;font-weight:500\">"
+                     "<td style=\"color:#f4f4f5;font-weight:500\">"
                        (dom/escape-html (or (:name f) "-"))
                      "</td>"
                      "<td><span class=\"type-pill\">"
@@ -33,9 +33,9 @@
                      "<td>"
                        (if (:required? f)
                          "<span class=\"badge badge-amber\" style=\"font-size:10px\">required</span>"
-                         "<span style=\"color:#484f58;font-size:11px\">optional</span>")
+                         "<span style=\"color:#9ca3af;font-size:11px\">optional</span>")
                      "</td>"
-                     "<td style=\"color:#6e7681\">"
+                     "<td style=\"color:#9ca3af\">"
                        (dom/escape-html (or (:doc f) ""))
                      "</td>"
                    "</tr>"))))))

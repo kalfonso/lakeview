@@ -23,7 +23,8 @@
 (defn schema-full-url [t] (str (table-base t) "/schema/full"))
 (defn schema-history-url [t] (str (table-base t) "/schema/history"))
 (defn snapshots-url [t] (str (table-base t) "/snapshots"))
-(defn info-url      [t] (str (table-base t) "/info"))
+(defn info-url        [t] (str (table-base t) "/info"))
+(defn statistics-url  [t] (str (table-base t) "/statistics"))
 
 (defn partitions-url
   "Build the /partitions URL. `limit` is the row cap; `search` is an

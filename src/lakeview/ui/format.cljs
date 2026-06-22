@@ -79,16 +79,12 @@
            (pad (.getSeconds d))))))
 
 (def format-color
-  "Mockup-style swatch palette for the file-format storage bar."
-  {"PARQUET" "#3fb950"
-   "ORC"     "#1f6feb"
-   "AVRO"    "#d29922"})
+  {"PARQUET" "#10b981"
+   "ORC"     "#93c5fd"
+   "AVRO"    "#fcd34d"})
 
-(defn color-for-format
-  "Swatch colour for an Iceberg file-format string. Anything outside
-   the documented top three falls back to neutral grey."
-  [fmt]
-  (get format-color fmt "#6e7681"))
+(defn color-for-format [fmt]
+  (get format-color fmt "#71717a"))
 
 (defn op-class
   "Snapshot-row CSS class for an Iceberg operation."

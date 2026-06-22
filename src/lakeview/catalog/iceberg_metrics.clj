@@ -24,8 +24,8 @@
       :snapshots            [{:snapshot-id :parent-id :committed-at-ms
                               :operation :schema-id :summary :current?}
                              ...]}"
-  (:import (org.apache.iceberg DataFile FileContent ManifestContent
-                               ManifestFile Snapshot Table)))
+  (:import (org.apache.iceberg BlobMetadata DataFile FileContent ManifestContent
+                               ManifestFile Snapshot StatisticsFile Table)))
 
 (set! *warn-on-reflection* true)
 
@@ -69,7 +69,7 @@
   (let [n (alength sorted-arr)]
     (if (zero? n)
       0
-      (let [idx (-> (* p (dec n)) Math/round int)]
+      (let [idx (-> (* p (dec n)) double Math/round int)]
         (aget sorted-arr (max 0 (min (dec n) idx)))))))
 
 (defn- files-per-partition-stats
@@ -91,13 +91,25 @@
   ^String [^Table table ^DataFile df]
   (-> table (.spec) (.partitionToPath (.partition df))))
 
+(defn- decode-bound
+  "Decode a ByteBuffer column bound using the Iceberg Conversions utility.
+   Uses runtime class loading to avoid AOT-compile-time class resolution.
+   Returns a Java Comparable, or nil on failure (null inputs, unsupported type)."
+  [ftype ^java.nio.ByteBuffer buf]
+  (when (and ftype buf)
+    (try (clojure.lang.Reflector/invokeStaticMethod
+           "org.apache.iceberg.util.Conversions" "fromByteBuffer"
+           (object-array [ftype buf]))
+         (catch Exception _ nil))))
+
 (defn- collect-data-files
   "Walk `table.newScan().planFiles()` once and collapse per-file rows
-   into the metrics map + partition/format breakdowns. One scan, one
-   pass; the file iterator is closed afterwards."
+   into the metrics map + partition/format breakdowns + raw column
+   statistics. One scan, one pass; the file iterator is closed afterwards."
   [^Table table small-threshold]
-  (let [scan (.newScan table)
-        t0   (System/nanoTime)]
+  (let [scan   (.newScan table)
+        schema (.schema table)
+        t0     (System/nanoTime)]
     (with-open [tasks (.planFiles scan)]
       (let [it (.iterator tasks)
             !total-files (volatile! 0)
@@ -109,7 +121,9 @@
             !buckets     (volatile! (transient
                                      (into {} (for [[k _] size-buckets]
                                                 [k {:bucket k :files 0 :bytes 0}]))))
-            !sizes       (volatile! (transient []))]
+            !sizes          (volatile! (transient []))
+            !col-stats      (volatile! (transient {}))
+            !files-no-stats (volatile! 0)]
         (while (.hasNext it)
           (let [^org.apache.iceberg.FileScanTask task (.next it)
                 ^DataFile df (.file task)
@@ -145,7 +159,44 @@
                         (assoc! m b
                                 (-> row
                                     (update :files inc)
-                                    (update :bytes + size))))))))
+                                    (update :bytes + size))))))
+            ;; Column statistics: accumulate per-field bounds, null counts, and
+            ;; on-disk sizes from the manifest entry. Files with no lowerBounds
+            ;; map (writer did not compute column stats) are counted separately.
+            (let [lower-m (.lowerBounds df)]
+              (if (or (nil? lower-m) (.isEmpty ^java.util.Map lower-m))
+                (vswap! !files-no-stats inc)
+                (let [upper-m (.upperBounds df)
+                      null-m  (.nullValueCounts df)
+                      val-m   (.valueCounts df)
+                      size-m  (.columnSizes df)]
+                  (doseq [e (seq lower-m)]
+                    (let [col-id (key e)
+                          lb     ^java.nio.ByteBuffer (val e)
+                          ub     (when upper-m (.get upper-m col-id))
+                          nc     (when null-m  (.get null-m  col-id))
+                          vc     (when val-m   (.get val-m   col-id))
+                          cs     (when size-m  (.get size-m  col-id))
+                          field  (.findField schema (int col-id))
+                          ftype  (when field (.type field))
+                          dec-lo (decode-bound ftype lb)
+                          dec-hi (decode-bound ftype (when ub ^java.nio.ByteBuffer ub))]
+                      (vswap! !col-stats
+                              (fn [m]
+                                (let [row (get m col-id {:field-id          col-id
+                                                          :files-with-bounds 0
+                                                          :null-sum          0
+                                                          :value-sum         0
+                                                          :size-sum          0
+                                                          :bound-pairs       []})]
+                                  (assoc! m col-id
+                                          (-> row
+                                              (update :files-with-bounds inc)
+                                              (update :null-sum  + (long (or nc 0)))
+                                              (update :value-sum + (long (or vc 0)))
+                                              (update :size-sum  + (long (or cs 0)))
+                                              (cond-> (and dec-lo dec-hi)
+                                                (update :bound-pairs conj [dec-lo dec-hi]))))))))))))))
         (let [total-files (long @!total-files)
               total-bytes (long @!total-bytes)
               sizes       (persistent! @!sizes)
@@ -167,7 +218,9 @@
            :files-per-partition (files-per-partition-stats part-rows)
            :plan-files-ms     plan-ms
            :file-formats      (vec (sort-by (fn [f] (- ^long (:bytes f))) (vals fmts)))
-           :file-size-buckets (mapv (fn [[k _]] (get buckets k)) size-buckets)})))))
+           :file-size-buckets (mapv (fn [[k _]] (get buckets k)) size-buckets)
+           :col-stats-raw     (vals (persistent! @!col-stats))
+           :files-no-stats    (long @!files-no-stats)})))))
 
 (defn- manifests-info
   "Walk the current snapshot's manifests once to produce manifest count,
@@ -227,6 +280,76 @@
      :all-referenced-bytes (long all-referenced)
      :latest-added-bytes (or (when current (summary-long current "added-files-size")) 0)}))
 
+(defn- finalize-col-stats
+  "Post-process the raw per-column accumulators from the manifest walk:
+   compute coverage, null-%, overlap score, and global bounds strings.
+   Drops `:bound-pairs` from the output to keep the wire payload bounded."
+  [raw total-files]
+  (mapv (fn [{:keys [field-id files-with-bounds null-sum value-sum
+                     size-sum bound-pairs]}]
+          (let [coverage  (if (pos? total-files)
+                            (/ (double files-with-bounds) total-files)
+                            0.0)
+                null-pct  (if (pos? value-sum)
+                            (/ (double null-sum) value-sum)
+                            0.0)
+                n         (count bound-pairs)
+                sorted    (when (pos? n)
+                            (try (vec (sort-by first
+                                               (fn [^Comparable a ^Comparable b]
+                                                 (.compareTo a b))
+                                               bound-pairs))
+                                 (catch Exception _ nil)))
+                global-min (when sorted (some-> (ffirst sorted) str))
+                ;; Single sweep: count overlapping consecutive pairs AND
+                ;; track running max upper bound for global-max.
+                [ov-count ^Comparable gmax]
+                (when (and sorted (>= n 2))
+                  (try
+                    (reduce (fn [[ov ^Comparable mu] [^Comparable lo ^Comparable hi]]
+                              [(if (<= (.compareTo lo mu) 0) (inc ov) ov)
+                               (if (pos? (.compareTo hi mu)) hi mu)])
+                            [0 (second (first sorted))]
+                            (rest sorted))
+                    (catch Exception _ nil)))
+                overlap-score (when (and ov-count (>= n 2))
+                                (/ (double ov-count) (dec n)))
+                global-max    (some-> gmax str)]
+            {:field-id          field-id
+             :files-with-bounds files-with-bounds
+             :null-sum          null-sum
+             :value-sum         value-sum
+             :size-sum          size-sum
+             :coverage          coverage
+             :null-pct          null-pct
+             :overlap-score     overlap-score
+             :global-min        global-min
+             :global-max        global-max}))
+        raw))
+
+(defn- collect-puffin-stats
+  "Read Puffin statistics files registered on `table` and return
+   `{:files [...] :has-current? bool}`. Returns an empty result when
+   the table has no statistics files or the SDK call fails."
+  [^Table table current-snapshot-id]
+  (try
+    (let [stat-files (seq (.statisticsFiles table))]
+      (if (nil? stat-files)
+        {:files [] :has-current? false}
+        {:files        (mapv (fn [^StatisticsFile sf]
+                               {:snapshot-id (.snapshotId sf)
+                                :path        (.path sf)
+                                :size-bytes  (.fileSizeInBytes sf)
+                                :current?    (= (.snapshotId sf) current-snapshot-id)
+                                :blobs       (mapv (fn [^BlobMetadata b]
+                                                     {:type   (.type b)
+                                                      :fields (vec (.fields b))})
+                                                   (.blobMetadata sf))})
+                             stat-files)
+         :has-current? (boolean (some #(= (.snapshotId %) current-snapshot-id)
+                                      stat-files))}))
+    (catch Exception _ {:files [] :has-current? false})))
+
 (defn table->stats
   "Compute the full stats bundle for an Iceberg `Table`. `opts` accepts
    `:small-file-threshold-bytes` (default 32 MiB per the glossary)."
@@ -239,12 +362,20 @@
          file-info (collect-data-files table small-file-threshold-bytes)
          m-info  (manifests-info table current io)
          s-info  (snapshots-info table current)
-         current-bytes (long (:total-bytes file-info))]
+         current-bytes (long (:total-bytes file-info))
+         col-stats (finalize-col-stats (:col-stats-raw file-info)
+                                       (:total-files file-info))
+         puffin    (if current
+                     (collect-puffin-stats table (.snapshotId current))
+                     {:files [] :has-current? false})]
      {:latest-added-bytes (:latest-added-bytes s-info)
       :partitions         (:partitions file-info)
       :file-formats       (:file-formats file-info)
       :file-size-buckets  (:file-size-buckets file-info)
       :snapshots          (:snapshots s-info)
+      :column-stats       col-stats
+      :puffin-stats       puffin
+      :files-no-stats     (or (:files-no-stats file-info) 0)
       :metrics
       {:total-files            (:total-files file-info)
        :small-files            (:small-files file-info)

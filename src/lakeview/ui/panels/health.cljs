@@ -33,12 +33,11 @@
    "act"   "act now"})
 
 (def ^:private bucket-color
-  ;; CSS color tokens; align with the existing format-bar palette.
-  {"tiny"   "#f85149"   ; red (the problem)
-   "small"  "#d29922"   ; amber (still small)
-   "medium" "#58a6ff"   ; blue (acceptable)
-   "large"  "#3fb950"   ; green (target sweet spot)
-   "huge"   "#a371f7"}) ; violet (over-sized but ok)
+  {"tiny"   "#fca5a5"
+   "small"  "#fcd34d"
+   "medium" "#93c5fd"
+   "large"  "#6ee7b7"
+   "huge"   "#7c3aed"})
 
 (defonce ^:private state
   (atom {:last-fetched-ms nil}))
@@ -113,12 +112,12 @@
         seg  (when (pos? pct)
                (str "<div class=\"storage-seg\" style=\"width:"
                     (.toFixed (js/Number pct) 2) "%;background:"
-                    (get bucket-color k "#30363d") "\">"
+                    (get bucket-color k "rgba(255,255,255,0.1)") "\">"
                     (when (>= pct 8) (str (.toFixed (js/Number pct) 0) "%"))
                     "</div>"))
         legend (str "<div class=\"storage-legend-row\">"
                       "<span><span class=\"dot\" style=\"background:"
-                        (get bucket-color k "#30363d") "\"></span>"
+                        (get bucket-color k "rgba(255,255,255,0.1)") "\"></span>"
                         (dom/escape-html (get bucket-label k k)) "</span>"
                       "<span>" (fmt/fmt-num files) " files - "
                         (fmt/fmt-bytes bytes) "</span>"
@@ -156,7 +155,7 @@
     (str "<div class=\"finding-row finding-" s "\" title=\"" title "\">"
            "<div class=\"finding-axis\">" (dom/escape-html (case a
                                                               "small-files"   "Small files"
-                                                              "delete-burden" "Delete burden"
+                                                              "delete-burden" "Delete files"
                                                               "manifest-bloat" "Manifest bloat"
                                                               "storage-bloat"  "Storage bloat"
                                                               a)) "</div>"

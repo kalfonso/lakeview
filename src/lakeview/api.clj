@@ -690,6 +690,44 @@
                           :detail (.getMessage e)
                           :instance (:uri req)})))))))))
 
+(defn- statistics-handler
+  "Statistics tab data. Returns column-level statistics, Puffin/NDV
+   presence, bounds-overlap scores, and four query-planning findings.
+
+   Computed on demand via the catalog adapter (manifest walk); results
+   are NOT persisted to the metrics table -- column stats volume is
+   O(files * columns) and does not fit the flat time-series schema.
+   Only the four findings are persisted (via the scanner, not here)."
+  [{::keys [datasource catalog-opener]}]
+  (let [open (or catalog-opener default-catalog-opener)]
+    (fn [{{:keys [catalog-id table-ident]} :path-params :as req}]
+      (let [cat            (find-catalog datasource catalog-id)
+            [schema table] (split-schema-table table-ident)]
+        (cond
+          (or (nil? schema) (nil? table))
+          (problem {:status 400 :title "Invalid table identifier"
+                    :detail (str "Expected `schema.table`, got `" table-ident "`.")
+                    :instance (:uri req)})
+
+          (nil? cat)
+          (problem {:status 404 :title "Catalog not found"
+                    :detail (str "Catalog '" catalog-id "' is not registered.")
+                    :instance (:uri req)})
+
+          :else
+          (let [tref {:catalog (:name cat) :schema schema :table table}]
+            (try
+              (let [^Closeable adapter (open cat)]
+                (try
+                  (json-response (views/statistics-view adapter tref))
+                  (finally (.close adapter))))
+              (catch Exception e
+                (log/warnf e "statistics-handler: failed for %s.%s.%s"
+                           (:name cat) schema table)
+                (problem {:status 502 :title "Catalog unavailable"
+                          :detail (.getMessage e)
+                          :instance (:uri req)})))))))))
+
 (defn- namespaces-handler
   "Return the catalog's namespace/table tree (issue #87): one entry per
    namespace with its table names. Single-level only; hierarchical
@@ -810,7 +848,13 @@
      ;; do not flag as orphans.
      ["/catalogs/:catalog-id/tables/:table-ident/info"
       {:get (info-handler {::datasource     datasource
-                           ::catalog-opener catalog-opener})}]]]
+                           ::catalog-opener catalog-opener})}]
+     ;; /statistics backs the Statistics tab. Column-level bounds,
+     ;; null rates, overlap scores, and Puffin/NDV presence. On-demand
+     ;; only (not persisted) -- see statistics-handler docstring.
+     ["/catalogs/:catalog-id/tables/:table-ident/statistics"
+      {:get (statistics-handler {::datasource     datasource
+                                 ::catalog-opener catalog-opener})}]]]
    {}))
 
 (defn handler

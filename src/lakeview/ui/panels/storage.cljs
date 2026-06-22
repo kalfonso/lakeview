@@ -24,11 +24,11 @@
     (dom/set-html!
      (dom/$ "storage-retention-legend")
      (str "<div class=\"storage-legend-row\">"
-            "<span><span class=\"dot\" style=\"background:#3fb950\"></span>current snapshot</span>"
+            "<span><span class=\"dot\" style=\"background:#10b981\"></span>current snapshot</span>"
             "<span class=\"storage-cost\">" (fmt/fmt-bytes cur) "</span>"
           "</div>"
           "<div class=\"storage-legend-row\">"
-            "<span><span class=\"dot\" style=\"background:#1f6feb\"></span>retained (time-travel)</span>"
+            "<span><span class=\"dot\" style=\"background:#3b82f6\"></span>retained (time-travel)</span>"
             "<span class=\"storage-cost\">" (fmt/fmt-bytes trav) "</span>"
           "</div>"))))
 
@@ -41,7 +41,7 @@
       (or (empty? fmts) (zero? total))
       (do (dom/set-html! bar "")
           (dom/set-html! legend
-                         "<div class=\"storage-legend-row\" style=\"color:#484f58\">no data files in current snapshot</div>"))
+                         "<div class=\"storage-legend-row\" style=\"color:#9ca3af\">no data files in current snapshot</div>"))
 
       :else
       (do
@@ -77,7 +77,7 @@
   (let [rows  (or (:partitions view) [])
         empty (dom/$ "storage-empty")
         max-bytes (or (reduce (fn [m r]
-                                (max m (or (js/Number (:partition_bytes r)) 0)))
+                                (max m (or (js/Number (:bytes r)) 0)))
                               0 rows)
                       1)
         max-bytes (if (zero? max-bytes) 1 max-bytes)]
@@ -86,14 +86,14 @@
      (dom/$ "partition-rows")
      (apply str
             (for [r rows
-                  :let [bytes (or (js/Number (:partition_bytes r)) 0)
+                  :let [bytes (or (js/Number (:bytes r)) 0)
                         pct (js/Math.round (* (/ bytes max-bytes) 100))]]
               ;; Per the issue's open question: retained bytes column
               ;; equals current bytes for v1; v2 will diverge once
               ;; per-partition retention is computed.
               (str "<tr>"
                      "<td class=\"mono\">" (or (:partition r) "-") "</td>"
-                     "<td class=\"num\">" (fmt/fmt-num (or (js/Number (:partition_files r)) 0)) "</td>"
+                     "<td class=\"num\">" (fmt/fmt-num (or (js/Number (:files r)) 0)) "</td>"
                      "<td class=\"num\">" (fmt/fmt-bytes bytes) "</td>"
                      "<td class=\"num\">" (fmt/fmt-bytes bytes) "</td>"
                      "<td><div class=\"partition-bar-wrap\">"

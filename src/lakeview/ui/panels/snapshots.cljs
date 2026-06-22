@@ -22,7 +22,7 @@
 
 (defn snapshot-row-html [s idx]
   (let [current? (or (get s :current?) (get s :current))
-        id-cell-color (if current? "color:#10b981" "")
+        id-cell-color (if current? "color:#93c5fd" "")
         badge (if current?
                 " <span class=\"badge badge-green\" style=\"font-size:10px;padding:1px 5px\">current</span>"
                 "")
@@ -73,17 +73,17 @@
         entries (vec (:summary s))]
     (dom/set-text! title (str "snapshot " (:snapshot-id s) " - " (or (:operation s) "")))
     (if (zero? (count entries))
-      (dom/set-html! body "<span style=\"color:#484f58\">no summary properties</span>")
+      (dom/set-html! body "<span style=\"color:#9ca3af\">no summary properties</span>")
       (dom/set-html!
        body
        (str "<table style=\"font-size:11px;border-collapse:collapse;width:100%\">"
             (apply str
                    (for [[k v] entries]
                      (str "<tr>"
-                            "<td style=\"padding:2px 12px 2px 0;color:#6e7681;white-space:nowrap\">"
+                            "<td style=\"padding:2px 12px 2px 0;color:#9ca3af;white-space:nowrap\">"
                               (dom/escape-html (str/replace (name k) "_" "-"))
                             "</td>"
-                            "<td style=\"padding:2px 0;color:#c9d1d9\">"
+                            "<td style=\"padding:2px 0;color:#d4d4d8\">"
                               (dom/escape-html (str v))
                             "</td>"
                           "</tr>")))

@@ -240,6 +240,165 @@
    [:manifest-bloat manifest-bloat-finding]
    [:storage-bloat  storage-bloat-finding]])
 
+;; ---- Statistics findings -------------------------------------------------
+
+(defn- stats-coverage-finding
+  "What fraction of data files have column statistics?
+   Files missing lowerBounds cannot be pruned by any predicate."
+  [total-files files-no-stats]
+  (let [total  (nonneg total-files)
+        no-st  (nonneg files-no-stats)
+        with-st (max 0 (- total no-st))
+        pct    (if (pos? total) (/ with-st (double total)) 1.0)
+        sev    (cond
+                 (zero? total)  :ok
+                 (>= pct 0.95)  :ok
+                 (>= pct 0.50)  :watch
+                 :else          :act)]
+    {:axis     :stats-coverage
+     :severity sev
+     :headline (if (zero? total)
+                 "no data files yet"
+                 (str (Math/round (* 100.0 pct)) "% of files have column statistics ("
+                      no-st " without)"))
+     :detail   (if (>= pct 0.95)
+                 "Column statistics are present on nearly all files. Engines can
+                  skip irrelevant files via min/max predicate pushdown."
+                 (str "Files without column statistics cannot be skipped by predicate
+                       pushdown -- the engine must read them regardless of filter values.
+                       Rewriting these files (e.g. via compaction) with a statistics-
+                       enabled writer will fill the gap."))
+     :metric   {:total-files total :files-with-stats with-st :files-without-stats no-st
+                :coverage-pct pct}}))
+
+(defn- bounds-overlap-finding
+  "Clustering quality: what fraction of consecutive file pairs (sorted
+   by lower bound) have overlapping ranges for the best-clustered column?
+   High overlap means the engine scans many files per point predicate."
+  [column-stats]
+  (let [candidates (->> column-stats
+                        (filter #(and (some? (:overlap-score %))
+                                      (>= (or (:coverage %) 0.0) 0.8)))
+                        (sort-by :overlap-score))
+        best       (first candidates)]
+    (if (nil? best)
+      {:axis     :bounds-overlap
+       :severity :watch
+       :headline "insufficient data to compute bounds overlap"
+       :detail   "Overlap scoring requires >= 80% column statistics coverage and at
+                  least 2 files. Run a full scan after ensuring column stats are written."
+       :metric   {}}
+      (let [score (double (:overlap-score best))
+            sev   (cond
+                    (< score 0.30) :ok
+                    (< score 0.70) :watch
+                    :else          :act)
+            name  (or (:name best) (str "field-" (:field-id best)))]
+        {:axis     :bounds-overlap
+         :severity sev
+         :headline (str name " (best column): "
+                        (Math/round (* 100.0 score)) "% of file ranges overlap")
+         :detail   (cond
+                     (< score 0.30)
+                     (str "Good clustering on " name ". Engines can skip ~"
+                          (Math/round (* 100.0 (- 1.0 score)))
+                          "% of files per point predicate on this column.")
+
+                     (< score 0.70)
+                     (str name " has moderate overlap. Sorting or z-ordering by "
+                          name " before writing would improve file-skip effectiveness.")
+
+                     :else
+                     (str name " has " (Math/round (* 100.0 score))
+                          "% file overlap -- nearly every file must be read for any "
+                          "predicate on this column. Consider sorting writes by "
+                          name " or using a z-order/space-filling curve layout."))
+         :metric   {:best-column name :overlap-score score
+                    :candidates (count candidates)}}))))
+
+(defn- ndv-freshness-finding
+  "Are Puffin statistics files present and current?
+   Engines use NDV theta sketches for join cardinality estimation."
+  [{:keys [files has-current?]}]
+  (cond
+    (empty? files)
+    {:axis     :ndv-freshness
+     :severity :act
+     :headline "no Puffin statistics files found"
+     :detail   "NDV (distinct value) estimates are unavailable. Query planners fall
+                back to heuristic cardinality estimates, which can produce suboptimal
+                join strategies. Run ANALYZE TABLE (Trino) or equivalent to generate
+                Puffin statistics."
+     :metric   {:puffin-files 0}}
+
+    has-current?
+    {:axis     :ndv-freshness
+     :severity :ok
+     :headline (str (count files) " Puffin file" (when (> (count files) 1) "s")
+                    " present and current")
+     :detail   "NDV estimates are up-to-date. Engines can use theta sketches for
+                accurate join cardinality estimation."
+     :metric   {:puffin-files (count files)}}
+
+    :else
+    {:axis     :ndv-freshness
+     :severity :watch
+     :headline (str (count files) " Puffin file" (when (> (count files) 1) "s")
+                    " present but not for the current snapshot")
+     :detail   "Puffin statistics exist but were written against an older snapshot.
+                Planners may use stale NDV estimates. Re-run ANALYZE TABLE to refresh."
+     :metric   {:puffin-files (count files)}}))
+
+(defn- null-concentration-finding
+  "Are there columns with an unexpectedly high null rate?"
+  [column-stats]
+  (let [with-data  (filter #(pos? (or (:value-sum %) 0)) column-stats)
+        high-null  (filter #(>= (or (:null-pct %) 0.0) 0.8) with-data)
+        mid-null   (filter #(>= (or (:null-pct %) 0.0) 0.5) with-data)
+        worst      (first (sort-by (comp - (fnil identity 0) :null-pct) with-data))
+        sev        (cond
+                     (seq high-null) :act
+                     (seq mid-null)  :watch
+                     :else           :ok)]
+    {:axis     :null-concentration
+     :severity sev
+     :headline (if (nil? worst)
+                 "no column value statistics available"
+                 (str (or (:name worst) (str "field-" (:field-id worst)))
+                      ": "
+                      (Math/round (* 100.0 (double (or (:null-pct worst) 0.0))))
+                      "% null rate (highest)"))
+     :detail   (cond
+                 (seq high-null)
+                 (str (count high-null) " column" (when (> (count high-null) 1) "s")
+                      " have > 80% null values. Filter predicates on these columns
+                       will not effectively prune files.")
+
+                 (seq mid-null)
+                 (str (count mid-null) " column" (when (> (count mid-null) 1) "s")
+                      " have > 50% null values. Check whether these columns are
+                       suitable filter candidates in your queries.")
+
+                 :else
+                 "Null rates are within normal range across all columns.")
+     :metric   {:high-null-columns (count high-null)
+                :mid-null-columns  (count mid-null)}}))
+
+(defn assess-statistics
+  "Compute per-axis findings for the Statistics view from the enriched
+   column stats and Puffin data returned by `statistics-view`.
+
+   Returns `{:findings [...]}` with four axes:
+     :stats-coverage   -- fraction of files that have column statistics
+     :bounds-overlap   -- clustering quality (best column overlap score)
+     :ndv-freshness    -- Puffin statistics presence and snapshot freshness
+     :null-concentration -- highest column null rate"
+  [{:keys [column-stats puffin total-files files-no-stats]}]
+  {:findings [(stats-coverage-finding  total-files files-no-stats)
+              (bounds-overlap-finding  column-stats)
+              (ndv-freshness-finding   (or puffin {:files [] :has-current? false}))
+              (null-concentration-finding column-stats)]})
+
 (defn assess-table
   "Compute the per-axis findings from a flat metrics map.
 

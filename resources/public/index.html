@@ -6,14 +6,11 @@
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <link rel="stylesheet" href="/assets/styles.css?v=partitions1" />
   <style>
-    /* Per-page additions on top of the mockup-derived /assets/styles.css.
-       Anything in the mockup CSS belongs there; only live-UI specifics
-       (loading affordances, refreshed indicator, simple placeholder
-       hints) live here. */
+    /* Per-page additions on top of /assets/styles.css. */
     body{margin:0;height:100vh}
-    .score-refreshed{font-size:11px;color:#484f58;font-family:'SFMono-Regular',Consolas,monospace;margin-top:8px}
-    .placeholder-card{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:24px;color:#6e7681;text-align:center;font-size:12px;margin-bottom:12px}
-    .endpoint-meta{font-family:'SFMono-Regular',Consolas,monospace;color:#484f58;font-size:10px;margin-left:auto}
+    .score-refreshed{font-size:11px;color:#71717a;font-family:'SFMono-Regular',Consolas,monospace;margin-top:8px}
+    .placeholder-card{background:#1f2937;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:24px;color:#9ca3af;text-align:center;font-size:12px;margin-bottom:12px}
+    .endpoint-meta{font-family:'SFMono-Regular',Consolas,monospace;color:#71717a;font-size:10px;margin-left:auto}
   </style>
 </head>
 <body>
@@ -125,6 +122,7 @@
         <div class="tab" data-tab="partitions">Partitions</div>
         <div class="tab" data-tab="snapshots">Snapshots</div>
         <div class="tab" data-tab="info">Table info</div>
+        <div class="tab" data-tab="statistics">Statistics</div>
       </div>
 
       <div id="tab-health" class="panel active">
@@ -139,8 +137,8 @@
         <div id="health-buckets" class="storage-bar-card" style="margin-bottom:12px"></div>
         <div class="components-card">
           <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px">
-            <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase">Findings</div>
-            <div id="committed-at" style="font-size:10px;color:#484f58"></div>
+            <div style="font-size:11px;color:#9ca3af;letter-spacing:0.06em;text-transform:uppercase;font-weight:600">Findings</div>
+            <div id="committed-at" style="font-size:10px;color:#9ca3af"></div>
           </div>
           <div id="health-findings"></div>
         </div>
@@ -149,9 +147,9 @@
              headline metrics; data comes from /trend. Empty state shows
              a placeholder until the second scan tick lands. -->
         <div class="spark-card">
-          <div style="font-size:11px;color:#6e7681;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">30-day trends</div>
+          <div style="font-size:11px;color:#9ca3af;letter-spacing:0.06em;text-transform:uppercase;font-weight:600;margin-bottom:10px">30-day trends</div>
           <div id="spark-rows"></div>
-          <div id="spark-empty" style="font-size:11px;color:#484f58;text-align:center;padding:8px 0">collecting history...</div>
+          <div id="spark-empty" style="font-size:11px;color:#9ca3af;text-align:center;padding:8px 0">collecting history...</div>
         </div>
       </div>
 
@@ -166,7 +164,7 @@
             <div class="storage-bar-title">Time-travel retention</div>
             <div class="storage-stack" id="storage-retention-bar"></div>
             <div id="storage-retention-legend"></div>
-            <div style="font-size:10px;color:#484f58;margin-top:8px" id="storage-retention-foot">
+            <div style="font-size:10px;color:#9ca3af;margin-top:8px" id="storage-retention-foot">
               orphan detection ships in v2 (PRD non-goal)
             </div>
           </div>
@@ -174,7 +172,7 @@
             <div class="storage-bar-title">File format</div>
             <div class="storage-stack" id="storage-format-bar"></div>
             <div id="storage-format-legend"></div>
-            <div style="font-size:10px;color:#484f58;margin-top:8px">
+            <div style="font-size:10px;color:#9ca3af;margin-top:8px">
               codec breakdown (parquet/zstd vs parquet/snappy) ships in v2
             </div>
           </div>
@@ -210,7 +208,7 @@
             <span class="section-head-title" id="schema-head">- fields</span>
             <span style="margin-left:auto;display:flex;align-items:center;gap:10px">
               <a id="schema-view-json" href="#"
-                 style="font-size:11px;color:#58a6ff;text-decoration:none;cursor:pointer">
+                 style="font-size:11px;color:#818cf8;text-decoration:none;cursor:pointer">
                 View JSON
               </a>
               <input class="search-box" id="schema-filter"
@@ -234,22 +232,22 @@
       <!-- Modal for the full Iceberg JSON schema. Hidden by default;
            toggled open by the "View JSON" link above. -->
       <div id="schema-json-modal"
-           style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);
+           style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.5);
                   z-index:1000;align-items:center;justify-content:center;padding:24px">
-        <div style="background:#0d1117;border:1px solid #30363d;border-radius:6px;
+        <div style="background:#1f2937;border:1px solid rgba(255,255,255,0.1);border-radius:8px;
                     max-width:960px;width:100%;max-height:80vh;display:flex;
-                    flex-direction:column;overflow:hidden">
+                    flex-direction:column;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.5)">
           <div style="display:flex;align-items:center;padding:10px 14px;
-                      border-bottom:1px solid #21262d;background:#161b22">
-            <span style="font-size:11px;color:#6e7681;letter-spacing:0.06em;
-                         text-transform:uppercase">Full Iceberg schema (JSON)</span>
+                      border-bottom:1px solid rgba(255,255,255,0.1);background:#374151">
+            <span style="font-size:11px;color:#9ca3af;letter-spacing:0.06em;
+                         text-transform:uppercase;font-weight:600">Full Iceberg schema (JSON)</span>
             <a id="schema-json-close" href="#"
-               style="margin-left:auto;font-size:11px;color:#58a6ff;
+               style="margin-left:auto;font-size:11px;color:#818cf8;
                       text-decoration:none;cursor:pointer">Close</a>
           </div>
           <pre id="schema-json-body"
                style="margin:0;padding:14px 16px;overflow:auto;font-size:11px;
-                      color:#c9d1d9;font-family:'SFMono-Regular',Consolas,monospace;
+                      color:#d4d4d8;font-family:'SFMono-Regular',Consolas,monospace;
                       white-space:pre-wrap;word-break:break-word"></pre>
         </div>
       </div>
@@ -264,15 +262,15 @@
             <span class="section-head-title"
                   id="evolution-head">Schema evolution - tracked via stable column IDs</span>
             <span id="evolution-totals" class="mono"
-                  style="margin-left:auto;color:#484f58;font-size:11px"></span>
+                  style="margin-left:auto;color:#9ca3af;font-size:11px"></span>
           </div>
           <div id="evolution-rows"></div>
           <div id="evolution-empty"
-               style="font-size:11px;color:#484f58;text-align:center;padding:18px 0;display:none">
+               style="font-size:11px;color:#9ca3af;text-align:center;padding:18px 0;display:none">
             no schema changes recorded yet
           </div>
         </div>
-        <div style="font-size:11px;color:#6e7681;margin-top:8px">
+        <div style="font-size:11px;color:#9ca3af;margin-top:8px">
           renames detected by stable column ID across schema versions; type changes flagged when stored type differs
         </div>
       </div>
@@ -287,10 +285,10 @@
             <span class="section-head-title" id="partitions-head">- partitions</span>
             <span style="margin-left:auto;display:flex;align-items:center;gap:10px">
               <label for="partitions-limit"
-                     style="font-size:11px;color:#6e7681">show</label>
+                     style="font-size:11px;color:#9ca3af">show</label>
               <input id="partitions-limit" type="number" min="1" max="500"
                      value="10"
-                     style="background:#0d1117;border:1px solid #21262d;border-radius:5px;color:#c9d1d9;padding:4px 6px;font-size:12px;width:64px" />
+                     style="background:#27272a;border:1px solid rgba(255,255,255,0.15);border-radius:5px;color:#e4e4e7;padding:4px 6px;font-size:12px;width:64px" />
               <input class="search-box" id="partitions-search"
                      placeholder="Filter partitions..." />
             </span>
@@ -308,7 +306,7 @@
             <tbody id="partitions-rows"></tbody>
           </table>
           <div id="partitions-empty"
-               style="font-size:11px;color:#484f58;text-align:center;padding:18px 0;display:none">
+               style="font-size:11px;color:#9ca3af;text-align:center;padding:18px 0;display:none">
             no partitions match
           </div>
         </div>
@@ -341,7 +339,7 @@
         <div id="snapshot-detail-card" class="stat-card" style="margin-top:12px">
           <div class="stat-label" id="snapshot-detail-title">snapshot summary</div>
           <div id="snapshot-detail-body"
-               style="font-size:12px;color:#8b949e;font-family:'SFMono-Regular',Consolas,monospace">
+               style="font-size:12px;color:#9ca3af;font-family:'SFMono-Regular',Consolas,monospace">
             Click a snapshot above to view its Iceberg summary properties.
           </div>
         </div>
@@ -357,7 +355,7 @@
       <div id="tab-info" class="panel">
         <div class="info-grid">
           <div class="info-card">
-            <div style="font-size:11px;color:#6e7681;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em">Table metadata</div>
+            <div style="font-size:11px;color:#9ca3af;margin-bottom:10px;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Table metadata</div>
             <div class="info-rows">
               <table>
                 <tr><td>Table UUID</td><td class="mono" id="info-uuid">-</td></tr>
@@ -371,8 +369,8 @@
           </div>
           <div class="info-card">
             <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">
-              <div style="font-size:11px;color:#6e7681;text-transform:uppercase;letter-spacing:0.06em">Orphan files</div>
-              <div id="info-orphan-foot" style="font-size:10px;color:#484f58">cutoff: -</div>
+              <div style="font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">Orphan files</div>
+              <div id="info-orphan-foot" style="font-size:10px;color:#9ca3af">cutoff: -</div>
             </div>
             <div class="info-rows">
               <table>
@@ -381,11 +379,11 @@
               </table>
             </div>
             <div id="info-orphan-empty"
-                 style="font-size:11px;color:#484f58;text-align:center;padding:8px 0;display:none">
+                 style="font-size:11px;color:#9ca3af;text-align:center;padding:8px 0;display:none">
               no orphans detected
             </div>
             <div id="info-orphan-note"
-                 style="font-size:11px;color:#d29922;padding:6px 0;display:none"></div>
+                 style="font-size:11px;color:#fcd34d;padding:6px 0;display:none"></div>
             <table id="info-orphan-table" class="data-table" style="margin-top:8px;display:none">
               <thead>
                 <tr>
@@ -396,6 +394,86 @@
               </thead>
               <tbody id="info-orphan-rows"></tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Statistics tab: column-level stats, bounds overlap, and Puffin/NDV
+           presence for diagnosing slow queries. Loaded on-demand (tab
+           activation only) because the backend walks all manifests.
+           CLJS panel lakeview.ui.panels.statistics populates from /statistics. -->
+      <div id="tab-statistics" class="panel">
+        <!-- Findings strip -->
+        <div class="components-card" style="margin-bottom:12px">
+          <div style="font-size:11px;color:#9ca3af;letter-spacing:0.06em;text-transform:uppercase;font-weight:600;margin-bottom:8px">
+            Query planning findings
+          </div>
+          <div id="statistics-findings"></div>
+        </div>
+
+        <!-- Column statistics table -->
+        <div class="table-wrap" style="margin-bottom:12px">
+          <div class="section-head">
+            <span class="section-head-title" id="statistics-col-head">- columns</span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>column</th>
+                <th>type</th>
+                <th class="num">files w/ stats</th>
+                <th class="num">coverage</th>
+                <th class="num">null %</th>
+                <th class="num">overlap</th>
+                <th class="num">on-disk size</th>
+                <th>global min</th>
+                <th>global max</th>
+              </tr>
+            </thead>
+            <tbody id="statistics-col-rows"></tbody>
+          </table>
+          <div id="statistics-col-empty"
+               style="font-size:11px;color:#9ca3af;text-align:center;padding:18px 0;display:none">
+            no column statistics found
+          </div>
+        </div>
+
+        <!-- Bounds overlap analysis -->
+        <div class="table-wrap" style="margin-bottom:12px">
+          <div class="section-head">
+            <span class="section-head-title">Bounds overlap by column</span>
+            <span style="font-size:10px;color:#9ca3af;margin-left:auto">
+              columns with &ge;80% stats coverage, sorted by overlap score
+            </span>
+          </div>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>column</th>
+                <th class="num">overlap score</th>
+                <th>interpretation</th>
+                <th class="num">coverage</th>
+              </tr>
+            </thead>
+            <tbody id="statistics-overlap-rows"></tbody>
+          </table>
+          <div id="statistics-overlap-empty"
+               style="font-size:11px;color:#9ca3af;text-align:center;padding:18px 0;display:none">
+            insufficient data (need &ge;80% stats coverage + &ge;2 files per column)
+          </div>
+        </div>
+
+        <!-- Puffin / NDV panel -->
+        <div class="info-card">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px">
+            <div style="font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.06em;font-weight:600">
+              Puffin statistics (NDV / theta sketches)
+            </div>
+            <div id="statistics-puffin-status"></div>
+          </div>
+          <div id="statistics-puffin-body"
+               style="font-size:12px;color:#9ca3af">
+            loading...
           </div>
         </div>
       </div>
